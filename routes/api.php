@@ -112,6 +112,8 @@ Route::middleware(['auth:api', 'check.user.active'])->group(function () {
         Route::apiResource('sucursales', App\Http\Controllers\SucursalController::class);
         Route::get('sucursales-por-empresa/{empresaId}', [App\Http\Controllers\SucursalController::class, 'porEmpresa']);
 
+        Route::apiResource('proveedores-salud', App\Http\Controllers\ProveedorSaludController::class);
+
         Route::apiResource('sedes', App\Http\Controllers\SedeController::class);
         Route::get('sedes-por-sucursal/{sucursalId}', [App\Http\Controllers\SedeController::class, 'porSucursal']);
         Route::get('sedes-por-empresa/{empresaId}', [App\Http\Controllers\SedeController::class, 'porEmpresa']);

@@ -4,19 +4,29 @@ namespace App\Http\Controllers\Fabric;
 
 use App\Http\Controllers\Controller;
 use App\Models\BiFromTrasAsistencial;
+use App\Models\User;
 use App\Services\Fabric\ODataParquetService;
+use App\Services\PermissionCacheService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class BiTrasladoAsistencialController extends Controller
 {
     public function __construct(
-        private readonly ODataParquetService $parquet
+        private readonly ODataParquetService $parquet,
+        private readonly PermissionCacheService $permisos
     ) {}
 
     public function index(Request $request): JsonResponse
     {
+        if ($respuesta = $this->negarSiNoUsaFormulario($request)) {
+            return $respuesta;
+        }
+
         $request->validate([
             'tipo' => ['nullable', Rule::in(['primario', 'secundario'])],
             'estado' => ['nullable', Rule::in(['guardado', 'confirmado'])],
@@ -39,9 +49,10 @@ class BiTrasladoAsistencialController extends Controller
                     'tipo_identificacion',
                     'numero_identificacion',
                     'estado_paciente',
+                    'datos',
                 ])
                 ->with(['usuarioGuarda:id,name', 'usuarioConfirma:id,name'])
-                ->orderByDesc('fecha_guarda')
+                ->orderByDesc('id')
                 ->limit(200);
 
             if ($request->filled('tipo')) {
@@ -68,6 +79,10 @@ class BiTrasladoAsistencialController extends Controller
      */
     public function buscarPaciente(Request $request): JsonResponse
     {
+        if ($respuesta = $this->negarSiNoPuede($request, 'traslado-asistencial-visible', 'bi-form-traslado-guardar', 'bi-form-traslado-confirmar')) {
+            return $respuesta;
+        }
+
         $documento = trim((string) $request->query('documento', ''));
         if ($documento === '') {
             return response()->json([
@@ -91,6 +106,10 @@ class BiTrasladoAsistencialController extends Controller
      */
     public function buscarProfesional(Request $request): JsonResponse
     {
+        if ($respuesta = $this->negarSiNoPuede($request, 'traslado-asistencial-visible', 'bi-form-traslado-guardar', 'bi-form-traslado-confirmar')) {
+            return $respuesta;
+        }
+
         $documento = trim((string) $request->query('documento', ''));
         if ($documento === '') {
             return response()->json([
@@ -139,7 +158,7 @@ class BiTrasladoAsistencialController extends Controller
                 return response()->json([
                     'success' => true,
                     'source' => $hallado['source'] ?? 'parquet-local',
-                    'data' => $hallado['row'],
+                    'data' => $this->recortarFilaPersona($hallado['row']),
                 ]);
             }
             if ($hallado === 'miss') {
@@ -154,7 +173,7 @@ class BiTrasladoAsistencialController extends Controller
         if (is_string($ultimoError) && $ultimoError !== '') {
             return response()->json([
                 'success' => false,
-                'message' => $ultimoError,
+                'message' => 'No se pudo consultar el documento.',
                 'data' => null,
             ], 502);
         }
@@ -186,12 +205,6 @@ class BiTrasladoAsistencialController extends Controller
         }
 
         if (!is_array($row) || $row === []) {
-            $parcial = $this->consultarParquetVista($vista, [$col => "%{$documento}%"]);
-            $rowParcial = ($parcial['success'] ?? false) ? ($parcial['value'][0] ?? null) : null;
-            if (is_array($rowParcial) && $this->filaTieneDocumento($rowParcial, $documento)) {
-                return ['row' => $rowParcial, 'source' => $parcial['source'] ?? 'parquet-local'];
-            }
-
             return 'miss';
         }
 
@@ -261,7 +274,7 @@ class BiTrasladoAsistencialController extends Controller
                 continue;
             }
             $hay = $this->normalizarDocumento((string) $value);
-            if ($hay === $needle || ($hay !== '' && str_contains($hay, $needle))) {
+            if ($hay !== '' && $hay === $needle) {
                 return true;
             }
         }
@@ -276,8 +289,46 @@ class BiTrasladoAsistencialController extends Controller
         return $soloDigitos !== '' ? $soloDigitos : mb_strtolower(trim($valor));
     }
 
-    public function show(int $id): JsonResponse
+    public function conductores(Request $request): JsonResponse
     {
+        if ($respuesta = $this->negarSiNoUsaFormulario($request)) {
+            return $respuesta;
+        }
+
+        $filas = DB::table('users as u')
+            ->join('seg_rol_user as ru', 'ru.user_id', '=', 'u.id')
+            ->join('seg_rol_perfil as rp', 'rp.id_rol', '=', 'ru.rol_id')
+            ->join('seg_perfil_permiso as pp', 'pp.id_perfil', '=', 'rp.id_perfil')
+            ->join('seg_permisos as p', 'p.id', '=', 'pp.id_permiso')
+            ->where('p.codigo', 'bi-form-traslado-conductor')
+            ->where('p.estado', 1)
+            ->where('u.estado', 1)
+            ->distinct()
+            ->orderBy('u.name')
+            ->get([
+                'u.id',
+                'u.name',
+                'u.tipo_identificacion',
+                'u.numero_identificacion',
+            ]);
+
+        return response()->json([
+            'success' => true,
+            'data' => $filas->map(fn ($fila) => [
+                'id' => (int) $fila->id,
+                'nombre' => (string) $fila->name,
+                'tipo_identificacion' => (string) ($fila->tipo_identificacion ?? ''),
+                'numero_identificacion' => (string) ($fila->numero_identificacion ?? ''),
+            ])->values(),
+        ]);
+    }
+
+    public function show(Request $request, int $id): JsonResponse
+    {
+        if ($respuesta = $this->negarSiNoUsaFormulario($request)) {
+            return $respuesta;
+        }
+
         try {
             $row = BiFromTrasAsistencial::query()
                 ->with(['usuarioGuarda:id,name', 'usuarioConfirma:id,name'])
@@ -294,6 +345,9 @@ class BiTrasladoAsistencialController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        if ($respuesta = $this->negarSiNoPuede($request, 'bi-form-traslado-guardar')) {
+            return $respuesta;
+        }
         $payload = $this->validatedPayload($request);
 
         try {
@@ -323,6 +377,9 @@ class BiTrasladoAsistencialController extends Controller
 
     public function update(Request $request, int $id): JsonResponse
     {
+        if ($respuesta = $this->negarSiNoPuede($request, 'bi-form-traslado-guardar')) {
+            return $respuesta;
+        }
         $payload = $this->validatedPayload($request);
 
         try {
@@ -355,6 +412,10 @@ class BiTrasladoAsistencialController extends Controller
 
     public function confirmar(Request $request, int $id): JsonResponse
     {
+        if ($respuesta = $this->negarSiNoPuede($request, 'bi-form-traslado-confirmar')) {
+            return $respuesta;
+        }
+
         try {
             $row = BiFromTrasAsistencial::findOrFail($id);
 
@@ -389,20 +450,29 @@ class BiTrasladoAsistencialController extends Controller
 
     private function validatedPayload(Request $request): array
     {
-        return $request->validate([
+        $payload = $request->validate([
             'formato' => ['required', 'string', Rule::in([
                 'primario',
                 'primarioCompleto',
                 'secundario',
                 'secundarioCompleto',
             ])],
-            'datos' => ['required', 'array'],
+            'datos' => ['required', 'array', 'max:400'],
             'fecha_atencion' => ['nullable', 'date'],
             'nombres_apellidos' => ['nullable', 'string', 'max:255'],
             'tipo_identificacion' => ['nullable', 'string', 'max:20'],
             'numero_identificacion' => ['nullable', 'string', 'max:30'],
             'estado_paciente' => ['nullable', 'string', 'max:10'],
         ]);
+
+        $json = json_encode($payload['datos']);
+        if (! is_string($json) || strlen($json) > 200000) {
+            throw ValidationException::withMessages([
+                'datos' => 'La hoja supera el tamaño permitido.',
+            ]);
+        }
+
+        return $payload;
     }
 
     private function mapColumns(array $payload): array
@@ -443,11 +513,22 @@ class BiTrasladoAsistencialController extends Controller
             'paciente' => $row->nombres_apellidos,
             'identificacion' => $row->numero_identificacion,
             'estadoFinal' => $row->estado_paciente,
+            'ciudad' => $this->ciudadDe($row),
             'fechaGuarda' => optional($row->fecha_guarda)?->format('Y-m-d H:i:s'),
+            'usuarioGuardaId' => $row->usuario_guarda_id,
             'usuarioGuarda' => $row->usuarioGuarda?->name,
             'fechaConfirma' => optional($row->fecha_confirma)?->format('Y-m-d H:i:s'),
             'usuarioConfirma' => $row->usuarioConfirma?->name,
         ];
+    }
+
+    private function ciudadDe(BiFromTrasAsistencial $row): string
+    {
+        $datos = is_array($row->datos) ? $row->datos : [];
+        $origen = trim((string) ($datos['origenMunicipio'] ?? ''));
+        $destino = trim((string) ($datos['destinoMunicipio'] ?? ''));
+
+        return $origen !== '' ? $origen : $destino;
     }
 
     private function toDetail(BiFromTrasAsistencial $row): array
@@ -458,12 +539,86 @@ class BiTrasladoAsistencialController extends Controller
         ];
     }
 
+    private function negarSiNoUsaFormulario(Request $request): ?JsonResponse
+    {
+        return $this->negarSiNoPuede(
+            $request,
+            'traslado-asistencial-visible',
+            'bi-form-traslado-guardar',
+            'bi-form-traslado-confirmar',
+            'bi-form-traslado-excel',
+            'bi-form-traslado-pdf',
+            'bi-form-traslado-consentimiento'
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @return array<string, mixed>
+     */
+    private function recortarFilaPersona(array $row): array
+    {
+        $permitidas = [
+            'paciente', 'nombrecompleto', 'nombrepaciente', 'nombre', 'nombres', 'apellidos',
+            'medico', 'profesional', 'nombreprofesional',
+            'tipoidentificacion', 'tipodocumento', 'tipoid',
+            'sexo', 'genero', 'sexobiologico',
+            'fechanacimiento', 'fnacimiento', 'fecnacimiento',
+            'edad', 'edadanos',
+            'lugarexpedicion', 'expedicion',
+            'ocupacion', 'telefono', 'celular', 'telefono1',
+            'estadocivil', 'email', 'correo', 'correoelectronico', 'mail',
+            'direccion', 'direccionresidencia',
+            'zona', 'zonaresidencia',
+            'identificacion', 'numeroidentificacion', 'nroidentificacion', 'documento', 'numerodocumento',
+        ];
+
+        $recortada = [];
+        foreach ($row as $clave => $valor) {
+            if (! is_scalar($valor) && $valor !== null) {
+                continue;
+            }
+            $norm = strtolower((string) preg_replace('/[^a-z0-9]/i', '', (string) $clave));
+            if (in_array($norm, $permitidas, true)) {
+                $recortada[$clave] = $valor;
+            }
+        }
+
+        return $recortada;
+    }
+
+    private function negarSiNoPuede(Request $request, string ...$codigos): ?JsonResponse
+    {
+        $user = $request->user();
+        if (! $user instanceof User) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No tiene permiso para esta acción.',
+            ], 403);
+        }
+
+        foreach ($codigos as $codigo) {
+            if ($this->permisos->hasPermission($user, $codigo)) {
+                return null;
+            }
+        }
+
+        return response()->json([
+            'success' => false,
+            'message' => 'No tiene permiso para esta acción.',
+        ], 403);
+    }
+
     private function error(string $message, \Exception $e, int $status = 500): JsonResponse
     {
+        Log::error($message, [
+            'exception' => $e::class,
+            'detail' => $e->getMessage(),
+        ]);
+
         return response()->json([
             'success' => false,
             'message' => $message,
-            'error' => config('app.debug') ? $e->getMessage() : null,
         ], $status);
     }
 }

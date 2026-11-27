@@ -129,6 +129,7 @@ Route::prefix('ropa-hospitalaria')->group(function () {
     Route::get('inventarios/apoyo', [$toma, 'apoyo'])->middleware('check.permission:inv-ropa-toma-ver,inv-ropa-toma-visible');
     Route::get('inventarios/{id}', [$toma, 'ver'])->middleware('check.permission:inv-ropa-toma-ver,inv-ropa-toma-visible')->whereNumber('id');
     Route::post('inventarios/{id}/lineas', [$toma, 'agregarLinea'])->middleware('check.permission:inv-ropa-toma-editar')->whereNumber('id');
+    Route::put('inventarios/{id}/camas', [$toma, 'actualizarCamas'])->middleware('check.permission:inv-ropa-param-editar')->whereNumber('id');
     Route::delete('inventarios/{id}/lineas', [$toma, 'vaciar'])->middleware('check.permission:inv-ropa-toma-editar')->whereNumber('id');
     Route::delete('inventarios/{id}/lineas/{linea}', [$toma, 'quitarLinea'])->middleware('check.permission:inv-ropa-toma-editar')->whereNumber(['id', 'linea']);
     Route::post('inventarios/{id}/cerrar', [$toma, 'cerrar'])->middleware('check.permission:inv-ropa-toma-editar')->whereNumber('id');

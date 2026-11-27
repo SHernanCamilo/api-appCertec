@@ -68,6 +68,9 @@ class CheckPermission
     {
         // Verificar si alguno de los roles es administrador
         foreach ($user->rolesCustom as $rol) {
+            if (!(bool) $rol->estado) {
+                continue;
+            }
             if ($rol->es_admin) {
                 return true;
             }
@@ -76,6 +79,9 @@ class CheckPermission
         // Obtener todos los permisos del usuario
         $permisosUsuario = collect();
         foreach ($user->rolesCustom as $rol) {
+            if (!(bool) $rol->estado) {
+                continue;
+            }
             foreach ($rol->perfiles as $perfil) {
                 // Usar el método del modelo para obtener códigos de permisos
                 $codigosPermisos = $perfil->obtenerCodigosPermisos();

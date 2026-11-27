@@ -186,6 +186,21 @@ class RopaInventarioController extends Controller
                 ->value('constante');
         }
 
+        $prendas = RopaConstante::query()
+            ->where('id_unidad_funcional', $unidad->id)
+            ->where('estado', 1)
+            ->whereHas('prenda', fn (Builder $q) => $q->where('estado', 1))
+            ->with('prenda:id,codigo,nombre')
+            ->get()
+            ->unique('id_prenda')
+            ->sortBy(fn (RopaConstante $fila) => mb_strtolower((string) $fila->prenda?->nombre))
+            ->map(fn (RopaConstante $fila) => [
+                'id' => (int) $fila->prenda->id,
+                'codigo' => $fila->prenda->codigo,
+                'nombre' => $fila->prenda->nombre,
+            ])
+            ->values();
+
         $cerrado = false;
         if ($request->filled('periodo')) {
             $cerrado = RopaInventario::query()
@@ -202,6 +217,7 @@ class RopaInventarioController extends Controller
                 'tiene_cupo' => $cupo !== null,
                 'constante' => $constante,
                 'inventario_cerrado' => $cerrado,
+                'prendas' => $prendas,
             ],
         ]);
     }
@@ -240,10 +256,13 @@ class RopaInventarioController extends Controller
             'id_prenda' => 'required|integer',
             'cama_extra' => 'present|integer|min:0|max:999',
             'cantidad' => 'present|integer|min:0|max:99999',
+            'constante' => 'required|numeric|min:0|max:999999.99',
         ], [
             'cama_extra.present' => 'Indique la cama extra.',
             'cantidad.present' => 'Indique la cantidad encontrada.',
             'cantidad.min' => 'La cantidad no puede ser negativa.',
+            'constante.required' => 'Indique la constante.',
+            'constante.min' => 'La constante no puede ser negativa.',
         ]);
 
         try {
@@ -287,6 +306,12 @@ class RopaInventarioController extends Controller
                     throw new InvalidArgumentException('No hay constante vigente de esa prenda en la unidad.');
                 }
 
+                $oficial = round((float) $constante->constante, 2);
+                $usada = round((float) $datos['constante'], 2);
+                if (abs($usada - $oficial) > 0.001 && !$this->puedeEditarParametros($request)) {
+                    throw new InvalidArgumentException('No puede cambiar la constante. Se usa el valor de Parámetros.');
+                }
+
                 if (!$borrador->id_unidad_funcional) {
                     $borrador->update([
                         'id_unidad_funcional' => $unidad->id,
@@ -299,7 +324,7 @@ class RopaInventarioController extends Controller
                     'id_prenda' => $prenda->id,
                     'camas' => (int) $cupo->camas,
                     'cama_extra' => (int) $datos['cama_extra'],
-                    'constante' => $constante->constante,
+                    'constante' => $usada,
                     'cantidad' => (int) $datos['cantidad'],
                     'estado' => 1,
                 ]);
@@ -319,6 +344,55 @@ class RopaInventarioController extends Controller
             'message' => 'Prenda agregada.',
             'data' => $this->documentoJson($inventario->fresh()),
         ], 201);
+    }
+
+    public function actualizarCamas(Request $request, int $id): JsonResponse
+    {
+        $datos = $request->validate([
+            'id_unidad' => 'required|integer',
+            'camas' => 'required|integer|min:0|max:9999',
+        ], [
+            'camas.required' => 'Indique las camas.',
+            'camas.integer' => 'Las camas deben ser un número entero.',
+            'camas.min' => 'Las camas no pueden ser negativas.',
+            'camas.max' => 'Las camas no pueden superar 9999.',
+        ]);
+
+        try {
+            $inventario = DB::transaction(function () use ($request, $id, $datos) {
+                $borrador = $this->bloquearBorrador($request, $id);
+                $unidad = $this->unidadVisible($this->usuario($request), (int) $datos['id_unidad']);
+                if (!$unidad) {
+                    throw new InvalidArgumentException('La unidad no existe o no está en su alcance.');
+                }
+                if ($borrador->id_unidad_funcional && (int) $borrador->id_unidad_funcional !== (int) $unidad->id) {
+                    throw new InvalidArgumentException('Las camas no corresponden a la unidad de esta toma.');
+                }
+
+                $cupo = RopaUnidadCupo::query()->where('id_unidad_funcional', $unidad->id)->lockForUpdate()->first();
+                if (!$cupo) {
+                    throw new InvalidArgumentException('La unidad no tiene camas en Parámetros.');
+                }
+
+                $camas = (int) $datos['camas'];
+                $cupo->update(['camas' => $camas]);
+                $borrador->lineas()->where('estado', 1)->update(['camas' => $camas]);
+
+                return $borrador;
+            });
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            Log::error('Error actualizando camas de ropa: ' . $e->getMessage());
+
+            return response()->json(['success' => false, 'message' => 'No se pudieron actualizar las camas.'], 500);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Las camas quedaron actualizadas en Parámetros.',
+            'data' => $this->documentoJson($inventario->fresh()),
+        ]);
     }
 
     public function quitarLinea(Request $request, int $id, int $linea): JsonResponse
@@ -492,6 +566,28 @@ class RopaInventarioController extends Controller
         if ($duplicado) {
             throw new InvalidArgumentException('Esa unidad ya tiene un inventario cerrado en ese periodo.');
         }
+    }
+
+    private function puedeEditarParametros(Request $request): bool
+    {
+        $user = $this->usuario($request);
+        $user->loadMissing(['rolesCustom.perfiles.modulo', 'rolesCustom.perfiles.permisos']);
+
+        foreach ($user->rolesCustom as $rol) {
+            if (!(bool) $rol->estado) {
+                continue;
+            }
+            foreach ($rol->perfiles as $perfil) {
+                if (!(bool) $perfil->estado) {
+                    continue;
+                }
+                if (in_array('inv-ropa-param-editar', $perfil->obtenerCodigosPermisos(), true)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private function bloquearBorrador(Request $request, int $id): RopaInventario
