@@ -181,9 +181,14 @@ class SincronizarActivosGlpi extends Command
 
         // Si es sincronización completa, obtener el total de activos en GLPI
         if ($fullSync) {
-            $totalAssets = $modifiedSince
-                ? $this->bulkService->contar($modifiedSince)
-                : $this->getTotalAssetsCount();
+            try {
+                $totalAssets = $this->bulkService->contar($modifiedSince ?: null);
+            } catch (\Exception $e) {
+                Log::channel('glpi_sync')->warning('Error obteniendo total de activos', [
+                    'error' => $e->getMessage(),
+                ]);
+                $totalAssets = 0;
+            }
             if ($totalAssets > 0) {
                 $this->info("📦 Total de activos en GLPI: {$totalAssets}");
                 if ($totalAssets > $limit) {
@@ -650,32 +655,6 @@ class SincronizarActivosGlpi extends Command
         }
         
         return $value;
-    }
-
-    private function getTotalAssetsCount()
-    {
-        try {
-            // Obtener el total de computadoras en GLPI
-            $searchResult = $this->apiCallWithRetry(function() {
-                return $this->glpiComputerService->searchComputers([
-                    'criteria' => [
-                        [
-                            'field' => 1, // Nombre
-                            'searchtype' => 'contains',
-                            'value' => ''
-                        ]
-                    ],
-                    'range' => '0-0' // Solo queremos el total, no los datos
-                ]);
-            });
-            
-            return $searchResult['totalcount'] ?? 0;
-        } catch (\Exception $e) {
-            Log::channel('glpi_sync')->warning("Error obteniendo total de activos", [
-                'error' => $e->getMessage()
-            ]);
-            return 0;
-        }
     }
 
     private function handleSingleAssetSync($assetId, $skipCalculations = false)

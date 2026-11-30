@@ -49,7 +49,9 @@ class GLPIComputerBulkService
 
     public function contar(?string $modificadoDesde = null): int
     {
-        $respuesta = $this->buscar(0, 2, $modificadoDesde);
+        // Solo el id (y date_mod si hay filtro). GLPI igual ejecuta giveItem() por
+        // cada columna visible y, sin esta lista, usa la vista guardada del usuario.
+        $respuesta = $this->buscar(0, 0, $modificadoDesde, true);
 
         return (int) ($respuesta['totalcount'] ?? 0);
     }
@@ -224,17 +226,26 @@ class GLPIComputerBulkService
         $this->directorioUsuarios = null;
     }
 
-    protected function buscar(int $offset, int $limite, ?string $modificadoDesde): array
+    protected function buscar(int $offset, int $limite, ?string $modificadoDesde, bool $soloConteo = false): array
     {
         // GLPI devuelve vacío cuando el rango pide una sola fila junto con criteria.
         $fin = $offset + max(2, $limite) - 1;
 
+        $campos = $soloConteo
+            ? [self::CAMPO['id'], self::CAMPO['date_mod']]
+            : array_values(self::CAMPO);
+
         $params = [
-            'forcedisplay' => array_values(self::CAMPO),
             'range' => "{$offset}-{$fin}",
             'sort' => self::CAMPO['nombre'],
             'order' => 'ASC',
         ];
+
+        // Parámetros planos: un array anidado a veces no llega como forcedisplay
+        // y GLPI cae a la vista guardada (columnas que ya no existen y llenan el log).
+        foreach (array_values(array_unique($campos)) as $i => $fieldId) {
+            $params['forcedisplay['.$i.']'] = $fieldId;
+        }
 
         if ($modificadoDesde) {
             $params['criteria'] = [[
