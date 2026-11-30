@@ -71,6 +71,16 @@ return [
             'after_commit' => false,
         ],
 
+        // Mismo redis, para la sincronización GLPI (timeout 10800 s).
+        'redis-heavy' => [
+            'driver' => 'redis',
+            'connection' => 'default',
+            'queue' => 'scheduled-tasks-heavy',
+            'retry_after' => 11000,
+            'block_for' => null,
+            'after_commit' => false,
+        ],
+
     ],
 
     /*

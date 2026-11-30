@@ -17,6 +17,13 @@ class SyncActivosJob extends BaseScheduledJob
     {
         parent::__construct($scheduledTaskId, $parameters);
         $this->onQueue(config('scheduled-tasks.types.sync_activos.queue', 'scheduled-tasks-heavy'));
+
+        // retry_after de la conexión normal es menor que el timeout: el trabajo se
+        // volvería a entregar mientras la sincronización sigue corriendo.
+        $pesada = config('queue.default') . '-heavy';
+        if (config("queue.connections.{$pesada}")) {
+            $this->onConnection($pesada);
+        }
     }
 
     /**
