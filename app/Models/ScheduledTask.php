@@ -423,14 +423,18 @@ class ScheduledTask extends Model
 
             case self::RECURRENCE_CUSTOM_DAYS:
                 $time = $this->recurrence_value['time'] ?? '00:00';
-                $days = $this->recurrence_value['days'] ?? [1]; // Array de días [1,3,5]
+                $days = array_map('intval', $this->recurrence_value['days'] ?? [1]);
                 [$hour, $minute] = explode(':', $time);
-                
-                $nextRun = $now->copy()->addDay();
-                while (!in_array($nextRun->dayOfWeek, $days)) {
-                    $nextRun->addDay();
+                $nextRun = $now->copy()->setTime((int) $hour, (int) $minute, 0);
+                $guard = 0;
+                while (
+                    $days !== []
+                    && (! in_array((int) $nextRun->dayOfWeek, $days, true) || $nextRun->lessThanOrEqualTo($now))
+                    && $guard < 8
+                ) {
+                    $nextRun->addDay()->setTime((int) $hour, (int) $minute, 0);
+                    $guard++;
                 }
-                $nextRun->setTime((int)$hour, (int)$minute, 0);
                 break;
 
             case self::RECURRENCE_CRON:

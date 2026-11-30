@@ -88,6 +88,13 @@ class GlpiTeamsProgramacion
             return [ScheduledTask::RECURRENCE_DAILY, ['time' => $hora]];
         }
 
+        if ($destino->programacion === 'dias') {
+            return [ScheduledTask::RECURRENCE_CUSTOM_DAYS, [
+                'time' => $this->hora($destino->hora),
+                'days' => $this->dias($destino->dias),
+            ]];
+        }
+
         return match ($this->intervalo((int) $destino->intervalo_minutos)) {
             5 => [ScheduledTask::RECURRENCE_EVERY_5_MINUTES, []],
             15 => [ScheduledTask::RECURRENCE_EVERY_15_MINUTES, []],
@@ -104,6 +111,36 @@ class GlpiTeamsProgramacion
             $minutos <= 30 => 30,
             default => 60,
         };
+    }
+
+    /**
+     * @return list<int>
+     */
+    public function dias(mixed $dias): array
+    {
+        if (! is_array($dias)) {
+            return [];
+        }
+
+        $validos = [];
+        foreach ($dias as $dia) {
+            if (! is_numeric($dia)) {
+                continue;
+            }
+            $numero = (int) $dia;
+            if ($numero >= 0 && $numero <= 6) {
+                $validos[$numero] = $numero;
+            }
+        }
+
+        $lista = array_values($validos);
+        usort($lista, function (int $a, int $b): int {
+            $orden = [1, 2, 3, 4, 5, 6, 0];
+
+            return array_search($a, $orden, true) <=> array_search($b, $orden, true);
+        });
+
+        return $lista;
     }
 
     public function hora(?string $hora): string
