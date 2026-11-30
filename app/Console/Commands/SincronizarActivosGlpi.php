@@ -179,27 +179,27 @@ class SincronizarActivosGlpi extends Command
             return 1;
         }
 
-        // Si es sincronización completa, obtener el total de activos en GLPI
-        if ($fullSync) {
-            try {
-                $totalAssets = $this->bulkService->contar($modifiedSince ?: null);
-            } catch (\Exception $e) {
-                Log::channel('glpi_sync')->warning('Error obteniendo total de activos', [
-                    'error' => $e->getMessage(),
-                ]);
-                $totalAssets = 0;
-            }
-            if ($totalAssets > 0) {
-                $this->info("📦 Total de activos en GLPI: {$totalAssets}");
-                if ($totalAssets > $limit) {
-                    $limit = $totalAssets;
-                    $this->info("   - Límite total ajustado a {$limit} para incluir todos los equipos");
-                }
-            }
+        // El límite se recorta al total real: pedir páginas pasado el final hace que
+        // GLPI devuelva 400 y escriba miles de warnings en php-errors.log.
+        try {
+            $totalAssets = $this->bulkService->contar($modifiedSince ?: null);
+        } catch (\Exception $e) {
+            Log::channel('glpi_sync')->warning('Error obteniendo total de activos', [
+                'error' => $e->getMessage(),
+            ]);
+            $totalAssets = 0;
+        }
+        if ($totalAssets > 0) {
+            $this->info("📦 Total de activos en GLPI: {$totalAssets}");
+            $disponibles = max(0, $totalAssets - $offset);
+            $limit = $fullSync ? $disponibles : min($limit, $disponibles);
+            $this->info("   - Límite total ajustado a {$limit}");
         }
 
         // Actualizar progreso inicial
         $this->updateProgress(0, $limit, $totalStats);
+
+        $lotesFallidosSeguidos = 0;
 
         // Procesar lotes
         while ($processedCount < $limit) {
@@ -235,16 +235,17 @@ class SincronizarActivosGlpi extends Command
                 $processedCount += $result['processed'];
                 $this->updateProgress($processedCount, $limit, $totalStats);
 
+                $lotesFallidosSeguidos = 0;
+
                 // Si no se procesó ningún registro, probablemente llegamos al final
                 if ($result['processed'] === 0) {
                     $this->info("✅ No hay más registros para procesar.");
                     break;
                 }
-                
-                // Si se procesaron menos registros de los esperados, podría ser el último lote
+
                 if ($result['processed'] < $currentBatchSize) {
                     $this->info("ℹ️  Último lote procesado (se obtuvieron {$result['processed']} de {$currentBatchSize} esperados).");
-                    // No hacer break aquí, continuar hasta alcanzar el límite
+                    break;
                 }
 
             } catch (\Exception $e) {
@@ -260,6 +261,13 @@ class SincronizarActivosGlpi extends Command
                 ]);
                 
                 $totalStats['errors']++;
+                $lotesFallidosSeguidos++;
+
+                // Un lote fallido no suma procesados; sin este tope el ciclo no termina.
+                if ($lotesFallidosSeguidos >= 3) {
+                    $this->error('❌ Tres lotes seguidos con error. Se detiene la sincronización.');
+                    break;
+                }
 
                 // La tarea automática corre sin teclado. Preguntar aquí la deja
                 // esperando y el cálculo del resto nunca arranca.

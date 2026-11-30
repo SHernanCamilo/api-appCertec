@@ -43,6 +43,9 @@ class GLPIComputerBulkService
     protected ?array $catalogoMemorias = null;
     protected ?array $directorioUsuarios = null;
 
+    /** @var array<string, int> total de equipos por filtro de fecha, para no pedir páginas pasado el final */
+    protected array $totales = [];
+
     public function __construct(protected GLPIService $glpiService)
     {
     }
@@ -52,8 +55,10 @@ class GLPIComputerBulkService
         // Solo el id (y date_mod si hay filtro). GLPI igual ejecuta giveItem() por
         // cada columna visible y, sin esta lista, usa la vista guardada del usuario.
         $respuesta = $this->buscar(0, 0, $modificadoDesde, true);
+        $total = (int) ($respuesta['totalcount'] ?? 0);
+        $this->totales[$modificadoDesde ?? ''] = $total;
 
-        return (int) ($respuesta['totalcount'] ?? 0);
+        return $total;
     }
 
     /**
@@ -228,6 +233,16 @@ class GLPIComputerBulkService
 
     protected function buscar(int $offset, int $limite, ?string $modificadoDesde, bool $soloConteo = false): array
     {
+        // Pasado el final, GLPI reinicia el inicio a 0 pero conserva el LIMIT original:
+        // arma filas vacías y deja dos warnings por columna en php-errors.log.
+        if (!$soloConteo && $offset > 0) {
+            $clave = $modificadoDesde ?? '';
+            $total = $this->totales[$clave] ??= $this->contar($modificadoDesde);
+            if ($offset >= $total) {
+                return ['totalcount' => $total, 'data' => []];
+            }
+        }
+
         // GLPI devuelve vacío cuando el rango pide una sola fila junto con criteria.
         $fin = $offset + max(2, $limite) - 1;
 
