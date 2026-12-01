@@ -25,6 +25,7 @@ class AccessControlService
     protected $sedesAsignadas = [];
     protected $unidadesAsignadas = [];
     protected $empresasHabilitadas = [];
+    private ?array $empleadoIdsCache = null;
 
     /**
      * Cache en memoria por request: evita recalcular el nivel de acceso
@@ -120,7 +121,7 @@ class AccessControlService
 
         // NIVEL 4: Verificar si es RESPONSABLE de unidades (tabla pivote config_unidades_fun_responsable)
         $tieneUnidadesResponsable = \DB::table('config_unidades_fun_responsable')
-            ->where('id_user', $this->user->id)
+            ->whereIn('id_person', $this->empleadoIds())
             ->exists();
 
         if ($tieneUnidadesResponsable) {
@@ -160,6 +161,32 @@ class AccessControlService
     }
 
     /**
+     * IDs de config_person_tercero (empleado) vinculados al usuario autenticado.
+     *
+     * Las tablas config_unidades_fun_responsable y config_unidades_fun_usuarios
+     * guardan en la columna `id_person` el id del EMPLEADO (config_person_tercero.id).
+     * `id_user` (users.id) queda solo para auditoria. Comparar contra users.id daba acceso a la persona
+     * equivocada o lo negaba. Vinculo: config_person_tercero.id_user = users.id.
+     *
+     * @return int[] Nunca vacio: devuelve [0] si no hay empleado, para que
+     *               whereIn() no coincida con ninguna fila.
+     */
+    public function empleadoIds(): array
+    {
+        if ($this->empleadoIdsCache === null) {
+            $ids = \DB::table('config_person_tercero')
+                ->where('id_user', $this->user->id)
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+
+            $this->empleadoIdsCache = $ids ?: [0];
+        }
+
+        return $this->empleadoIdsCache;
+    }
+
+    /**
      * Obtiene el nivel de acceso actual
      */
     public function getAccessLevel(): string
@@ -185,7 +212,7 @@ class AccessControlService
      */
     private function getUnidadesSuperAdmin(): Collection
     {
-        $query = ConfigUnidadFuncional::with(['empresa', 'sede'])
+        $query = ConfigUnidadFuncional::with(['empresa', 'sucursal', 'sede'])
             ->where('estado', true);
 
         if (!empty($this->empresasHabilitadas)) {
@@ -200,7 +227,7 @@ class AccessControlService
      */
     private function getUnidadesTransversal(): Collection
     {
-        $query = ConfigUnidadFuncional::with(['empresa', 'sede'])
+        $query = ConfigUnidadFuncional::with(['empresa', 'sucursal', 'sede'])
             ->where('estado', true);
 
         if (!empty($this->empresasHabilitadas)) {
@@ -226,7 +253,11 @@ class AccessControlService
             return collect();
         }
 
-        return ConfigUnidadFuncional::with(['empresa', 'sede'])
+        // accessibleByUser respeta el alcance del usuario en seg_empresa_user
+        // (id_sucursal, id_sede, recursivo): un usuario asignado a una sucursal
+        // no debe ver las unidades de las demas sucursales de la empresa.
+        return ConfigUnidadFuncional::with(['empresa', 'sucursal', 'sede'])
+            ->accessibleByUser($this->user)
             ->whereIn('id_empresa', $empresas)
             ->where('estado', true)
             ->orderBy('nombre')
@@ -240,7 +271,7 @@ class AccessControlService
     {
         // Obtener unidades donde el usuario es RESPONSABLE desde tabla pivote config_unidades_fun_responsable
         $unidadIds = \DB::table('config_unidades_fun_responsable')
-            ->where('id_user', $this->user->id)
+            ->whereIn('id_person', $this->empleadoIds())
             ->pluck('id_unidad_funcional')
             ->toArray();
 
@@ -248,7 +279,7 @@ class AccessControlService
             return collect();
         }
 
-        $query = ConfigUnidadFuncional::with(['empresa', 'sede'])
+        $query = ConfigUnidadFuncional::with(['empresa', 'sucursal', 'sede'])
             ->whereIn('id', $unidadIds)
             ->where('estado', true);
 
@@ -292,7 +323,7 @@ class AccessControlService
             return collect();
         }
 
-        $query = ConfigUnidadFuncional::with(['empresa', 'sede'])
+        $query = ConfigUnidadFuncional::with(['empresa', 'sucursal', 'sede'])
             ->where('id_empresa', $empresaId)
             ->where('id_sede', $sedeId)
             ->where('estado', true);
@@ -300,7 +331,7 @@ class AccessControlService
         // Filtrar por unidades donde es RESPONSABLE si es usuario_responsable_turno
         if ($this->accessLevel === 'usuario_responsable_turno') {
             $query->join('config_unidades_fun_responsable', 'config_unidades_funcionales.id', '=', 'config_unidades_fun_responsable.id_unidad_funcional')
-                  ->where('config_unidades_fun_responsable.id_user', $this->user->id)
+                  ->whereIn('config_unidades_fun_responsable.id_person', $this->empleadoIds())
                   ->select('config_unidades_funcionales.*');
         }
 
@@ -333,7 +364,7 @@ class AccessControlService
         // Un usuario responsable tiene acceso a una empresa si es RESPONSABLE de al menos una unidad de esa empresa
         $tieneUnidadEnEmpresa = \DB::table('config_unidades_fun_responsable')
             ->join('config_unidades_funcionales', 'config_unidades_fun_responsable.id_unidad_funcional', '=', 'config_unidades_funcionales.id')
-            ->where('config_unidades_fun_responsable.id_user', $this->user->id)
+            ->whereIn('config_unidades_fun_responsable.id_person', $this->empleadoIds())
             ->where('config_unidades_funcionales.id_empresa', $empresaId)
             ->exists();
 
@@ -356,7 +387,7 @@ class AccessControlService
             'empresa_admin' => in_array($unidad->id_empresa, $this->empresasAsignadas),
             'usuario_responsable_turno' => \DB::table('config_unidades_fun_responsable')
                 ->where('id_unidad_funcional', $unidadId)
-                ->where('id_user', $this->user->id)
+                ->whereIn('id_person', $this->empleadoIds())
                 ->exists(),
             default => false,
         };

@@ -108,10 +108,29 @@ class AsignacionController extends Controller
                     ], 422);
                 }
             }
+            $validacion = (new \App\Services\TalentoHumano\CuadroTurnos\ValidadorAsignacionService())->validar(
+                (int) $asignacion->id_empleado,
+                $asignacion->fecha instanceof \Carbon\Carbon ? $asignacion->fecha->toDateString() : (string) $asignacion->fecha,
+                $idPlantilla ? (int) $idPlantilla : null,
+                (bool) $esDescanso,
+                [
+                    'hora_inicio_override'   => $request->input('hora_inicio_override', $asignacion->hora_inicio_override),
+                    'hora_fin_override'      => $request->input('hora_fin_override', $asignacion->hora_fin_override),
+                    'hora_inicio_override_2' => $request->input('hora_inicio_override_2', $asignacion->hora_inicio_override_2),
+                    'hora_fin_override_2'    => $request->input('hora_fin_override_2', $asignacion->hora_fin_override_2),
+                ]
+            );
+            if ($validacion['errores']) {
+                return response()->json([
+                    'success' => false,
+                    'message' => implode(' ', $validacion['errores']),
+                ], 422);
+            }
             $asignacion->update($request->all());
             return response()->json([
                 'success' => true,
                 'message' => 'Asignación actualizada.',
+                'advertencias' => $validacion['advertencias'],
                 'data' => $asignacion->fresh()->load(['empleado', 'plantilla'])
             ]);
         } catch (\Exception $e) {
@@ -231,7 +250,7 @@ class AsignacionController extends Controller
                 // Resolver desde el empleado: buscar su UF en config_unidades_fun_usuarios
                 $idEmpleado = (int) $request->input('id_empleado');
                 $relacion = \DB::table('config_unidades_fun_usuarios')
-                    ->where('id_user', $idEmpleado)
+                    ->where('id_person', $idEmpleado)
                     ->first();
 
                 if (!$relacion) {

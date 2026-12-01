@@ -4,6 +4,7 @@ namespace App\Http\Controllers\TalentoHumano\CuadroTurnos;
 
 use App\Http\Controllers\Controller;
 use App\Models\TalentoHumano\CuadroTurnos\CtFestivo;
+use App\Services\TalentoHumano\CuadroTurnos\FestivoColombiaService;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Http;
@@ -17,7 +18,15 @@ class FestivoController extends Controller
     public function index(Request $request): JsonResponse
     {
         try {
-            $query = CtFestivo::query()->activos();
+            // Si el anio consultado no tiene festivos, se generan con las reglas parametrizadas.
+            $this->asegurarAnios($request);
+
+            $query = CtFestivo::query();
+
+            // Por defecto solo activos; el administrador puede pedir todos (incluye desactivados).
+            if (!$request->boolean('incluir_inactivos')) {
+                $query->activos();
+            }
 
             if ($request->filled('anio')) {
                 $query->whereYear('fecha', (int) $request->anio);
@@ -32,6 +41,8 @@ class FestivoController extends Controller
                 'fecha'       => $f->fecha->format('Y-m-d'),
                 'nombre'      => $f->nombre,
                 'descripcion' => $f->descripcion,
+                'tipo'        => $f->tipo,
+                'origen'      => $f->origen,
                 'estado'      => $f->estado,
             ]);
 
@@ -47,6 +58,33 @@ class FestivoController extends Controller
         }
     }
 
+    /**
+     * Genera automaticamente los anios pedidos (anio, o desde/hasta) cuando aun no tienen festivos.
+     * Un fallo aqui no debe romper la consulta: se devuelve lo que haya en la tabla.
+     */
+    private function asegurarAnios(Request $request): void
+    {
+        try {
+            $service = app(FestivoColombiaService::class);
+
+            if ($request->filled('anio')) {
+                $anios = [(int) $request->anio];
+            } elseif ($request->filled('desde') && $request->filled('hasta')) {
+                $anios = range((int) substr($request->desde, 0, 4), (int) substr($request->hasta, 0, 4));
+            } else {
+                return;
+            }
+
+            foreach (array_slice($anios, 0, 5) as $anio) {
+                if ($anio >= 1983 && $anio <= 2100) {
+                    $service->asegurarAnio($anio, strtoupper(config('talento_humano.festivos_pais', 'CO')));
+                }
+            }
+        } catch (\Throwable $e) {
+            \Log::warning('No se pudieron generar festivos automaticamente', ['error' => $e->getMessage()]);
+        }
+    }
+
     public function store(Request $request): JsonResponse
     {
         $request->validate([
@@ -57,7 +95,7 @@ class FestivoController extends Controller
         ]);
 
         try {
-            $festivo = CtFestivo::create($request->all());
+            $festivo = CtFestivo::create($request->only(['fecha', 'nombre', 'descripcion', 'estado']) + ['origen' => 'manual', 'tipo' => 'manual']);
 
             return response()->json([
                 'success' => true,
@@ -83,7 +121,14 @@ class FestivoController extends Controller
 
         try {
             $festivo = CtFestivo::findOrFail($id);
-            $festivo->update($request->all());
+            $datos = $request->only(['fecha', 'nombre', 'descripcion', 'estado']);
+            // Una edicion manual protege el festivo de ser sobrescrito al regenerar desde reglas.
+            $cambiaNombre = isset($datos['nombre']) && $datos['nombre'] !== $festivo->nombre;
+            $cambiaFecha  = isset($datos['fecha']) && substr((string) $datos['fecha'], 0, 10) !== $festivo->fecha->format('Y-m-d');
+            if ($festivo->origen === 'regla' && ($cambiaNombre || $cambiaFecha)) {
+                $datos['origen'] = 'manual';
+            }
+            $festivo->update($datos);
 
             return response()->json([
                 'success' => true,

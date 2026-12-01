@@ -28,6 +28,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        // Bitacora del Cuadro de Turnos (humtal_ct_auditoria)
+        \App\Models\TalentoHumano\CuadroTurnos\CtAsignacion::observe(\App\Observers\TalentoHumano\CuadroTurnosAuditObserver::class);
+        \App\Models\TalentoHumano\CuadroTurnos\CtCuadro::observe(\App\Observers\TalentoHumano\CuadroTurnosAuditObserver::class);
     }
 }

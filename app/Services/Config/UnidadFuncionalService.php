@@ -127,12 +127,14 @@ class UnidadFuncionalService
                 'nombre' => $unidad->sede->nombre,
             ] : null,
             'usuarios_autorizados' => $unidad->usuarios->map(fn (Empleado $persona) => [
-                'id_user' => $persona->id,
+                'id_user' => $persona->id, // compatibilidad con el frontend: id de la persona
+                'id_person' => $persona->id,
                 'codigo' => $persona->numero_identificacion ?: str_pad((string) $persona->id, 3, '0', STR_PAD_LEFT),
                 'nombre' => $persona->nombre,
             ])->values()->all(),
             'jefes_encargados' => $unidad->responsables->map(fn (Empleado $persona) => [
-                'id_user' => $persona->id,
+                'id_user' => $persona->id, // compatibilidad con el frontend: id de la persona
+                'id_person' => $persona->id,
                 'codigo' => $persona->numero_identificacion ?: str_pad((string) $persona->id, 3, '0', STR_PAD_LEFT),
                 'nombre' => $persona->nombre,
             ])->values()->all(),
@@ -152,7 +154,7 @@ class UnidadFuncionalService
 
         $this->validarPersonasEmpresa($ids, (int) $unidad->id_empresa);
 
-        $unidad->usuarios()->sync($ids);
+        $unidad->usuarios()->sync($this->conAuditoria($ids));
     }
 
     private function syncResponsables(ConfigUnidadFuncional $unidad, array $personIds): void
@@ -166,7 +168,19 @@ class UnidadFuncionalService
 
         $this->validarPersonasEmpresa($ids, (int) $unidad->id_empresa);
 
-        $unidad->responsables()->sync($ids);
+        $unidad->responsables()->sync($this->conAuditoria($ids));
+    }
+
+    /**
+     * Arma el arreglo para sync() guardando en id_user (users.id) quien hizo la asignacion.
+     *
+     * @param int[] $ids ids de config_person_tercero
+     */
+    private function conAuditoria(array $ids): array
+    {
+        $idUser = auth('api')->id();
+
+        return collect($ids)->mapWithKeys(fn (int $id) => [$id => ['id_user' => $idUser]])->all();
     }
 
     private function validarPersonasEmpresa(array $personIds, int $empresaId): void

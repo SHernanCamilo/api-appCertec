@@ -8,12 +8,14 @@ use App\Http\Controllers\TalentoHumano\CuadroTurnos\AsignacionController;
 use App\Http\Controllers\TalentoHumano\CuadroTurnos\NovedadController;
 use App\Http\Controllers\TalentoHumano\CuadroTurnos\UnidadFuncionalController;
 use App\Http\Controllers\TalentoHumano\CuadroTurnos\FestivoController;
+use App\Http\Controllers\TalentoHumano\CuadroTurnos\FestivoReglaController;
 use App\Http\Controllers\TalentoHumano\CuadroTurnos\CalculoHorasController;
 use App\Http\Controllers\TalentoHumano\CuadroTurnos\TurnosTerceroController;
 use App\Http\Controllers\TalentoHumano\CuadroTurnos\FrecuenciaController;
 use App\Http\Controllers\TalentoHumano\CuadroTurnos\CargaMasivaController;
 use App\Http\Controllers\TalentoHumano\CuadroTurnos\TipoRecargoController;
 use App\Http\Controllers\TalentoHumano\CuadroTurnos\ParametroJornadaController;
+use App\Http\Controllers\TalentoHumano\CuadroTurnos\PerfilJornadaController;
 use App\Http\Controllers\TalentoHumano\CuadroTurnos\HoraExtraController;
 use App\Http\Controllers\TalentoHumano\CuadroTurnos\CierreCuadroController;
 use App\Http\Controllers\TalentoHumano\CuadroTurnos\ConceptoController;
@@ -86,6 +88,8 @@ Route::middleware(['auth:api'])->group(function () {
     Route::apiResource('cuadros', CuadroController::class)->except(['update']);
 
     // Transiciones de estado
+    Route::get('cuadros/{id}/historial', [CuadroController::class, 'historial']);
+    Route::get('cuadros/{id}/roster', [CuadroController::class, 'roster']);
     Route::post('cuadros/{id}/publicar', [CuadroController::class, 'publicar']);
     Route::post('cuadros/{id}/cerrar', [CuadroController::class, 'cerrar']);
 
@@ -102,6 +106,13 @@ Route::middleware(['auth:api'])->group(function () {
     // Eliminar todo el cuadro de turnos del empleado en un mes/año
     Route::delete('empleados/{idEmpleado}/cuadro-mes', [AsignacionController::class, 'eliminarCuadroMesEmpleado']);
 
+    // Reportes
+    Route::get('reportes/resumen-horas', [\App\Http\Controllers\TalentoHumano\CuadroTurnos\ReporteController::class, 'resumenHoras']);
+
+    // Cambios de turno con trazabilidad (intercambio y cobertura)
+    Route::get('cambios-turno', [\App\Http\Controllers\TalentoHumano\CuadroTurnos\CambioTurnoController::class, 'index']);
+    Route::post('cambios-turno', [\App\Http\Controllers\TalentoHumano\CuadroTurnos\CambioTurnoController::class, 'store']);
+
     // Asegura que exista un cuadro mensual para una UNIDAD FUNCIONAL (lo crea si no existe)
     Route::post('cuadros/ensure', [AsignacionController::class, 'ensureCuadroUnidad']);
 
@@ -115,6 +126,13 @@ Route::middleware(['auth:api'])->group(function () {
     // =========================================================================
     Route::get('festivos', [FestivoController::class, 'index']);
     Route::post('festivos', [FestivoController::class, 'store']);
+    // Reglas parametrizables y generacion por anio (antes de las rutas con {id})
+    Route::get('festivos/reglas', [FestivoReglaController::class, 'index']);
+    Route::get('festivos/reglas/previsualizar', [FestivoReglaController::class, 'previsualizar']);
+    Route::post('festivos/reglas', [FestivoReglaController::class, 'store']);
+    Route::put('festivos/reglas/{id}', [FestivoReglaController::class, 'update']);
+    Route::delete('festivos/reglas/{id}', [FestivoReglaController::class, 'destroy']);
+    Route::post('festivos/generar', [FestivoReglaController::class, 'generar']);
     Route::post('festivos/sincronizar', [FestivoController::class, 'sincronizar']);
     Route::get('festivos/test-conexion', [FestivoController::class, 'testConexion']);
     Route::put('festivos/{id}', [FestivoController::class, 'update']);
@@ -166,6 +184,7 @@ Route::middleware(['auth:api'])->group(function () {
     Route::apiResource('tipos-recargo', TipoRecargoController::class);
     Route::get('parametros-jornada/vigente', [ParametroJornadaController::class, 'vigente']);
     Route::apiResource('parametros-jornada', ParametroJornadaController::class)->except(['show']);
+        Route::apiResource('perfiles-jornada', PerfilJornadaController::class)->except(['show']);
 
     // =========================================================================
     // HORAS EXTRAS (registro manual)

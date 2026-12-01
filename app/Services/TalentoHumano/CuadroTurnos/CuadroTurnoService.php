@@ -220,7 +220,25 @@ class CuadroTurnoService
             }
         }
 
-        return CtAsignacion::updateOrCreate(
+        // Limites de jornada vigentes en la fecha (horas por dia y semana, descansos).
+        $validacion = (new ValidadorAsignacionService())->validar(
+            (int) $data['id_empleado'],
+            (string) $data['fecha'],
+            $idPlantilla ? (int) $idPlantilla : null,
+            (bool) $esDescanso,
+            [
+                'hora_inicio_override'   => $data['hora_inicio_override'] ?? null,
+                'hora_fin_override'      => $data['hora_fin_override'] ?? null,
+                'hora_inicio_override_2' => $data['hora_inicio_override_2'] ?? null,
+                'hora_fin_override_2'    => $data['hora_fin_override_2'] ?? null,
+            ]
+        );
+
+        if ($validacion['errores']) {
+            throw new \Exception(implode(' ', $validacion['errores']));
+        }
+
+        $asignacion = CtAsignacion::updateOrCreate(
             [
                 'id_cuadro'   => $data['id_cuadro'],
                 'id_empleado' => $data['id_empleado'],
@@ -237,6 +255,11 @@ class CuadroTurnoService
                 'observacion'            => $data['observacion'] ?? null,
             ]
         );
+
+        // Las advertencias no se guardan: viajan en la respuesta para mostrarlas al usuario.
+        $asignacion->setAttribute('advertencias', $validacion['advertencias']);
+
+        return $asignacion;
     }
 
     /**
@@ -245,14 +268,18 @@ class CuadroTurnoService
      */
     public function asignarTurnoMasivo(int $idCuadro, array $asignaciones): array
     {
-        $exitosas = [];
-        $errores  = [];
+        $exitosas     = [];
+        $errores      = [];
+        $advertencias = [];
 
         foreach ($asignaciones as $index => $asignacion) {
             try {
                 $asignacion['id_cuadro'] = $idCuadro;
                 $resultado = $this->asignarTurno($asignacion);
                 $exitosas[] = $resultado;
+                foreach ($resultado->getAttribute('advertencias') ?? [] as $aviso) {
+                    $advertencias[] = ['index' => $index, 'fecha' => $asignacion['fecha'] ?? null, 'mensaje' => $aviso];
+                }
             } catch (\Exception $e) {
                 $errores[] = [
                     'index'      => $index,
@@ -265,6 +292,7 @@ class CuadroTurnoService
         return [
             'exitosas' => $exitosas,
             'errores'  => $errores,
+            'advertencias' => $advertencias,
             'total'    => count($asignaciones),
             'total_ok' => count($exitosas),
             'total_err' => count($errores),
@@ -584,7 +612,7 @@ class CuadroTurnoService
             // Obtener datos del empleado desde config_person_tercero,
             // enriquecido con identificacion, unidad funcional y sede.
             $empleado = \DB::table('config_person_tercero as t')
-                ->leftJoin('config_unidades_fun_usuarios as cfu', 'cfu.id_user', '=', 't.id')
+                ->leftJoin('config_unidades_fun_usuarios as cfu', 'cfu.id_person', '=', 't.id')
                 ->leftJoin('config_unidades_funcionales as uf', 'uf.id', '=', 'cfu.id_unidad_funcional')
                 ->leftJoin('config_ubi_sede as s', 's.id', '=', 'uf.id_sede')
                 ->where('t.id', $idEmpleado)
@@ -593,6 +621,7 @@ class CuadroTurnoService
                     't.nombre',
                     't.email',
                     't.numero_identificacion',
+                    't.id_empresa',
                     'uf.id as id_unidad_funcional',
                     'uf.nombre as unidad_funcional',
                     's.id as id_sede',
@@ -602,18 +631,16 @@ class CuadroTurnoService
 
             $turnos = $this->obtenerTurnosEmpleado($idEmpleado, $anio, $mes);
             $festivos = $this->obtenerFestivosDelAnio($anio);
-            $totales = $this->calcularTotalesMes($turnos, $festivos, $fechaInicio, $fechaFin);
-            $porDia = $this->desglosarPorDia($turnos, $festivos, $fechaInicio, $fechaFin);
+            $totales = $this->calcularTotalesMes($turnos, $festivos, $fechaInicio, $fechaFin, $empleado->id_empresa ?? null);
+            $porDia = $this->desglosarPorDia($turnos, $festivos, $fechaInicio, $fechaFin, $empleado->id_empresa ?? null);
 
             // Obtener horas extras registradas para el empleado en el mes
             $horasExtras = $this->obtenerHorasExtrasMes($idEmpleado, $anio, $mes);
 
             // Parametro de jornada vigente de la empresa del empleado.
             $idEmpresaEmpleado = $empleado->id_empresa ?? null;
-            $jornadaMax = \App\Models\TalentoHumano\CuadroTurnos\ParametroJornada::where('activo', true)
-                ->when($idEmpresaEmpleado, fn($q) => $q->where('id_empresa', $idEmpresaEmpleado))
-                ->orderByDesc('vigente_desde')
-                ->first();
+            // Parametro vigente en el periodo consultado (no el ultimo creado): respeta la vigencia por fecha.
+            $jornadaMax = \App\Models\TalentoHumano\CuadroTurnos\ParametroJornada::vigenteEn($fechaFin, $idEmpresaEmpleado);
 
             return [
                 'empleado'    => $empleado ? (array) $empleado : ['id' => $idEmpleado, 'nombre' => 'Desconocido'],
@@ -689,9 +716,21 @@ public function eliminarCuadroEmpleado(int $idEmpleado, int $anio, int $mes): ar
         $fechaInicio = Carbon::createFromDate($anio, $mes, 1)->startOfMonth()->toDateString();
         $fechaFin    = Carbon::createFromDate($anio, $mes, 1)->endOfMonth()->toDateString();
 
-        $asignacionesEliminadas = CtAsignacion::where('id_empleado', $idEmpleado)
-            ->whereBetween('fecha', [$fechaInicio, $fechaFin])
-            ->delete();
+        // Se elimina modelo por modelo (no con delete() masivo) para que el observer
+        // registre cada fila en la bitacora, agrupadas en un mismo lote.
+        $asignacionesEliminadas = 0;
+        CuadroAuditoriaService::iniciarLote();
+        try {
+            CtAsignacion::where('id_empleado', $idEmpleado)
+                ->whereBetween('fecha', [$fechaInicio, $fechaFin])
+                ->get()
+                ->each(function (CtAsignacion $asignacion) use (&$asignacionesEliminadas) {
+                    $asignacion->delete();
+                    $asignacionesEliminadas++;
+                });
+        } finally {
+            CuadroAuditoriaService::finalizarLote();
+        }
 
         return [
             'id_empleado'             => $idEmpleado,
@@ -799,6 +838,13 @@ public function eliminarCuadroEmpleado(int $idEmpleado, int $anio, int $mes): ar
     {
         $inicioAnio = Carbon::createFromDate($anio, 1, 1)->startOfYear()->toDateString();
         $finAnio    = Carbon::createFromDate($anio, 12, 31)->endOfYear()->toDateString();
+
+        // Si el anio aun no tiene festivos, se generan con las reglas parametrizadas.
+        try {
+            app(FestivoColombiaService::class)->asegurarAnio($anio);
+        } catch (\Throwable $e) {
+            \Log::warning('No se pudieron generar festivos', ['anio' => $anio, 'error' => $e->getMessage()]);
+        }
         
         $festivos = \App\Models\TalentoHumano\CuadroTurnos\CtFestivo::whereBetween('fecha', [$inicioAnio, $finAnio])->get();
         return $festivos->map(function ($f) {
@@ -810,187 +856,73 @@ public function eliminarCuadroEmpleado(int $idEmpleado, int $anio, int $mes): ar
     }
 
     /**
-     * Calcular totales de horas por categoría
+     * Totales del mes por categoria (normales, nocturnas, festivas, festivas nocturnas).
+     * La clasificacion vive en CalculoHorasService; aqui solo se suman los turnos.
      */
-    /**
-     * Indica si una fecha (Y-m-d) cae en domingo.
-     * El trabajo dominical se paga con recargo festivo.
-     */
-    private function esDomingo(string $fecha): bool
+    private function calcularTotalesMes(array $turnos, array $festivos, string $fechaInicio, string $fechaFin, ?int $idEmpresa = null): array
     {
-        try {
-            return Carbon::parse($fecha)->dayOfWeek === Carbon::SUNDAY;
-        } catch (\Exception $e) {
-            return false;
-        }
-    }
-
-    private function calcularTotalesMes(array $turnos, array $festivos, string $fechaInicio, string $fechaFin): array
-    {
-        $total = 0;
-        $normales = 0;
-        $nocturnas = 0;
-        $festivas = 0;
-        $festivasNocturnas = 0;
-
-        $festivosMapa = collect($festivos)->mapWithKeys(function ($f) {
-            return [substr($f['fecha'], 0, 10) => true];
-        });
+        $festivosFlip = $this->mapaFestivos($festivos);
+        $suma = ['normales' => 0.0, 'nocturnas' => 0.0, 'festivas' => 0.0, 'festivas_nocturnas' => 0.0];
 
         foreach ($turnos as $turno) {
-            if ($turno['es_descanso'] || !$turno['hora_inicio']) continue;
+            if ($turno['es_descanso'] || empty($turno['rangos'])) {
+                continue;
+            }
 
-            // Es festivo si esta en el calendario de festivos O si es domingo
-            // (el trabajo dominical se paga con recargo festivo).
-            $esFestivo = $festivosMapa->has($turno['fecha']) || $this->esDomingo($turno['fecha']);
-            $horas = $this->calcularHoras($turno, $esFestivo);
-            
-            $total += $horas['total'];
-            $normales += $horas['normales'];
-            $nocturnas += $horas['nocturnas'];
-            $festivas += $horas['festivas'];
-            $festivasNocturnas += $horas['festivas_nocturnas'];
+            $horas = $this->calculoHoras()->clasificarTurno($turno['rangos'], $turno['fecha'], $festivosFlip, $idEmpresa);
+            foreach ($suma as $k => $_) {
+                $suma[$k] += $horas[$k];
+            }
         }
 
         return [
-            'total'                => round($total, 2),
-            'normales'             => round($normales, 2),
-            'nocturnas'            => round($nocturnas, 2),
-            'festivas'             => round($festivas, 2),
-            'festivas_nocturnas'   => round($festivasNocturnas, 2),
+            'total'              => round(array_sum($suma), 2),
+            'normales'           => round($suma['normales'], 2),
+            'nocturnas'          => round($suma['nocturnas'], 2),
+            'festivas'           => round($suma['festivas'], 2),
+            'festivas_nocturnas' => round($suma['festivas_nocturnas'], 2),
         ];
     }
 
     /**
-     * Desglose por día
+     * Desglose por dia (misma clasificacion que los totales).
      */
-    private function desglosarPorDia(array $turnos, array $festivos, string $fechaInicio, string $fechaFin): array
+    private function desglosarPorDia(array $turnos, array $festivos, string $fechaInicio, string $fechaFin, ?int $idEmpresa = null): array
     {
-        $festivosMapa = collect($festivos)->mapWithKeys(function ($f) {
-            return [substr($f['fecha'], 0, 10) => true];
-        });
-
+        $festivosFlip = $this->mapaFestivos($festivos);
         $desglose = [];
+
         foreach ($turnos as $turno) {
-            if (!isset($desglose[$turno['fecha']])) {
-                $desglose[$turno['fecha']] = [
-                    'normales'           => 0,
-                    'nocturnas'          => 0,
-                    'festivas'           => 0,
-                    'festivas_nocturnas' => 0,
-                    'rangos'             => [],
-                ];
+            $fecha = $turno['fecha'];
+            $desglose[$fecha] ??= ['normales' => 0, 'nocturnas' => 0, 'festivas' => 0, 'festivas_nocturnas' => 0, 'rangos' => []];
+
+            if ($turno['es_descanso'] || empty($turno['rangos'])) {
+                continue;
             }
 
-            if ($turno['es_descanso'] || !$turno['hora_inicio']) continue;
-
-            // Festivo si esta en el calendario O si es domingo (recargo dominical).
-            $esFestivo = $festivosMapa->has($turno['fecha']) || $this->esDomingo($turno['fecha']);
-            $horas = $this->calcularHoras($turno, $esFestivo);
-            $desglose[$turno['fecha']]['normales'] += $horas['normales'];
-            $desglose[$turno['fecha']]['nocturnas'] += $horas['nocturnas'];
-            $desglose[$turno['fecha']]['festivas'] += $horas['festivas'];
-            $desglose[$turno['fecha']]['festivas_nocturnas'] += $horas['festivas_nocturnas'];
-            $desglose[$turno['fecha']]['rangos'] = $turno['rangos'];
+            $horas = $this->calculoHoras()->clasificarTurno($turno['rangos'], $fecha, $festivosFlip, $idEmpresa);
+            foreach (['normales', 'nocturnas', 'festivas', 'festivas_nocturnas'] as $k) {
+                $desglose[$fecha][$k] += $horas[$k];
+            }
+            $desglose[$fecha]['rangos'] = $turno['rangos'];
         }
 
         return $desglose;
     }
 
     /**
-     * Calcular horas de un turno específico
+     * Convierte la lista de festivos [{fecha, nombre}] al mapa [Y-m-d => idx] que usa el clasificador.
+     * Incluye el 1 de enero del anio siguiente, por si un turno de diciembre cruza la medianoche.
      */
-    private function calcularHoras(array $turno, bool $esFestivo): array
+    private function mapaFestivos(array $festivos): array
     {
-        $horaInicio = $turno['hora_inicio'] ?? null;
-        $horaFin = $turno['hora_fin'] ?? null;
-        $horaInicio2 = $turno['hora_inicio_2'] ?? null;
-        $horaFin2 = $turno['hora_fin_2'] ?? null;
-
-        $horas = [
-            'total'                => 0,
-            'normales'             => 0,
-            'nocturnas'            => 0,
-            'festivas'             => 0,
-            'festivas_nocturnas'   => 0,
-        ];
-
-        if ($horaInicio && $horaFin) {
-            $h = $this->calcularHorasRango($horaInicio, $horaFin, $esFestivo);
-            foreach ($h as $k => $v) {
-                $horas[$k] += $v;
-            }
-        }
-
-        if ($horaInicio2 && $horaFin2) {
-            $h = $this->calcularHorasRango($horaInicio2, $horaFin2, $esFestivo);
-            foreach ($h as $k => $v) {
-                $horas[$k] += $v;
-            }
-        }
-
-        $horas['total'] = $horas['normales'] + $horas['nocturnas'] + $horas['festivas'] + $horas['festivas_nocturnas'];
-
-        return $horas;
+        return array_flip(array_map(fn ($f) => substr((string) $f['fecha'], 0, 10), $festivos));
     }
 
-    /**
-     * Calcular horas de un rango horario (considera nocturnas desde 19:00)
-     */
-    private function calcularHorasRango(string $inicio, string $fin, bool $esFestivo): array
+    private ?CalculoHorasService $calculoHoras = null;
+
+    private function calculoHoras(): CalculoHorasService
     {
-        $horas = [
-            'normales'           => 0,
-            'nocturnas'          => 0,
-            'festivas'           => 0,
-            'festivas_nocturnas' => 0,
-        ];
-
-        $inicioMinutos = $this->horaAMinutos($inicio);
-        $finMinutos = $this->horaAMinutos($fin);
-
-        if ($finMinutos <= $inicioMinutos) {
-            $finMinutos += 24 * 60;
-        }
-
-        $totalMinutos = $finMinutos - $inicioMinutos;
-        $horasTotal = $totalMinutos / 60;
-
-        $nocturnasInicio = $this->horaAMinutos('19:00');
-
-        if ($esFestivo) {
-            if ($inicioMinutos >= $nocturnasInicio) {
-                $horas['festivas_nocturnas'] = $horasTotal;
-            } elseif ($finMinutos <= $nocturnasInicio) {
-                $horas['festivas'] = $horasTotal;
-            } else {
-                $horasFestivas = ($nocturnasInicio - $inicioMinutos) / 60;
-                $horasFestivasNocturnas = ($finMinutos - $nocturnasInicio) / 60;
-                $horas['festivas'] = $horasFestivas;
-                $horas['festivas_nocturnas'] = $horasFestivasNocturnas;
-            }
-        } else {
-            if ($inicioMinutos >= $nocturnasInicio) {
-                $horas['nocturnas'] = $horasTotal;
-            } elseif ($finMinutos <= $nocturnasInicio) {
-                $horas['normales'] = $horasTotal;
-            } else {
-                $horasNormales = ($nocturnasInicio - $inicioMinutos) / 60;
-                $horasNocturnas = ($finMinutos - $nocturnasInicio) / 60;
-                $horas['normales'] = $horasNormales;
-                $horas['nocturnas'] = $horasNocturnas;
-            }
-        }
-
-        return $horas;
-    }
-
-    /**
-     * Convertir hora HH:MM a minutos
-     */
-    private function horaAMinutos(string $hora): int
-    {
-        [$h, $m] = explode(':', $hora);
-        return (int) $h * 60 + (int) $m;
+        return $this->calculoHoras ??= app(CalculoHorasService::class);
     }
 }

@@ -93,6 +93,8 @@ class CargaMasivaController extends Controller
                 'data'     => [
                     'exitosas' => $resultado['exitosas'],
                     'errores'  => $resultado['errores'],
+                    'advertencias' => $resultado['advertencias'] ?? [],
+                    'lote'     => $resultado['lote'] ?? null,
                     'total'    => $resultado['total'],
                 ],
             ]);
