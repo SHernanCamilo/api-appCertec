@@ -15,6 +15,7 @@ class Empleado extends Model
         'id_user',
         'id_empresa',
         'id_cargo',
+        'id_perfil_jornada',
         'numero_identificacion',
         'nombre',
         'email',
@@ -33,6 +34,7 @@ class Empleado extends Model
 
     protected $casts = [
         'estado'                 => 'boolean',
+        'id_perfil_jornada'      => 'integer',
         'fecha_inicio_contrato'  => 'date',
         'fecha_fin_contrato'     => 'date',
         'created_at'             => 'datetime',
@@ -71,5 +73,10 @@ class Empleado extends Model
     public function getNivelJerarquico(): int
     {
         return $this->cargoRelacion?->nivel_jerarquico ?? \App\Models\Cargo::NIVEL_OPERATIVO;
+    }
+
+    public function perfilJornada()
+    {
+        return $this->belongsTo(\App\Models\TalentoHumano\CuadroTurnos\PerfilJornada::class, 'id_perfil_jornada');
     }
 }
