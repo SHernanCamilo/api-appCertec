@@ -19,10 +19,11 @@ namespace App\DTO\FichasTecnicas;
  * El sistema JADE legacy trataba todo solapamiento como error, sin mirar la
  * agremiación, lo que impedía contratar de nuevo al mismo profesional dentro
  * de la misma agremiación.
- */
+*/
+
 final readonly class ConflictoProfesionalDTO
 {
-    public const TIPO_ALERTA  = 'ALERTA';
+    public const TIPO_ALERTA = 'ALERTA';
     public const TIPO_BLOQUEO = 'BLOQUEO';
 
     public function __construct(
@@ -48,19 +49,19 @@ final readonly class ConflictoProfesionalDTO
         $tipo = strtoupper((string) ($row->tipo_conflicto ?? self::TIPO_ALERTA));
 
         return new self(
-            idProfesional:     (int) $row->id_profesional,
+            idProfesional: (int) $row->id_profesional,
             nombreProfesional: (string) $row->profesional_nombre,
-            documento:         (string) ($row->profesional_documento ?? ''),
-            idFicha:           (int) $row->id_ficha,
-            consecutivo:       (string) ($row->consecutivo ?? 'SIN-CONSECUTIVO'),
-            fechaIni:          (string) $row->fecha_ini,
-            fechaFin:          (string) $row->fecha_fin,
-            sucursal:          isset($row->sucursal_legacy) ? (string) $row->sucursal_legacy : null,
-            tipoConflicto:     $tipo === self::TIPO_BLOQUEO ? self::TIPO_BLOQUEO : self::TIPO_ALERTA,
-            idAgremiacion:     isset($row->id_agremiacion) ? (int) $row->id_agremiacion : null,
+            documento: (string) ($row->profesional_documento ?? ''),
+            idFicha: (int) $row->id_ficha,
+            consecutivo: (string) ($row->consecutivo ?? 'SIN-CONSECUTIVO'),
+            fechaIni: (string) $row->fecha_ini,
+            fechaFin: (string) $row->fecha_fin,
+            sucursal: isset($row->sucursal_legacy) ? (string) $row->sucursal_legacy : null,
+            tipoConflicto: $tipo === self::TIPO_BLOQUEO ? self::TIPO_BLOQUEO : self::TIPO_ALERTA,
+            idAgremiacion: isset($row->id_agremiacion) ? (int) $row->id_agremiacion : null,
             agremiacionNombre: isset($row->agremiacion_nombre) ? (string) $row->agremiacion_nombre : null,
-            especialidad:      isset($row->especialidad_descripcion) ? (string) $row->especialidad_descripcion : null,
-            estadoCodigo:      isset($row->estado_codigo) ? (string) $row->estado_codigo : null,
+            especialidad: isset($row->especialidad_descripcion) ? (string) $row->especialidad_descripcion : null,
+            estadoCodigo: isset($row->estado_codigo) ? (string) $row->estado_codigo : null,
             estadoDescripcion: isset($row->estado_descripcion) ? (string) $row->estado_descripcion : null,
         );
     }
@@ -81,7 +82,7 @@ final readonly class ConflictoProfesionalDTO
         if ($this->esBloqueo()) {
             return sprintf(
                 'No es posible continuar. El profesional %s ya posee una ficha vigente (%s) '
-                .'asociada a una agremiación diferente: %s. Vigencia %s al %s.',
+                . 'asociada a una agremiación diferente: %s. Vigencia %s al %s.',
                 $this->nombreProfesional,
                 $this->consecutivo,
                 $this->agremiacionNombre ?? 'sin identificar',
@@ -92,7 +93,7 @@ final readonly class ConflictoProfesionalDTO
 
         return sprintf(
             'El profesional %s ya posee una ficha vigente (%s) en la misma agremiación. '
-            .'Estado: %s. Vigencia %s al %s. Verifique antes de continuar.',
+            . 'Estado: %s. Vigencia %s al %s. Verifique antes de continuar.',
             $this->nombreProfesional,
             $this->consecutivo,
             $this->estadoDescripcion ?? 'vigente',
@@ -107,21 +108,21 @@ final readonly class ConflictoProfesionalDTO
     public function toArray(): array
     {
         return [
-            'id_profesional'      => $this->idProfesional,
-            'nombre_profesional'  => $this->nombreProfesional,
-            'documento'           => $this->documento,
-            'id_ficha'            => $this->idFicha,
-            'consecutivo'         => $this->consecutivo,
-            'fecha_ini'           => $this->fechaIni,
-            'fecha_fin'           => $this->fechaFin,
-            'sucursal'            => $this->sucursal,
-            'tipo_conflicto'      => $this->tipoConflicto,
-            'id_agremiacion'      => $this->idAgremiacion,
-            'agremiacion_nombre'  => $this->agremiacionNombre,
-            'especialidad'        => $this->especialidad,
-            'estado_codigo'       => $this->estadoCodigo,
-            'estado_descripcion'  => $this->estadoDescripcion,
-            'mensaje'             => $this->mensaje(),
+            'id_profesional' => $this->idProfesional,
+            'nombre_profesional' => $this->nombreProfesional,
+            'documento' => $this->documento,
+            'id_ficha' => $this->idFicha,
+            'consecutivo' => $this->consecutivo,
+            'fecha_ini' => $this->fechaIni,
+            'fecha_fin' => $this->fechaFin,
+            'sucursal' => $this->sucursal,
+            'tipo_conflicto' => $this->tipoConflicto,
+            'id_agremiacion' => $this->idAgremiacion,
+            'agremiacion_nombre' => $this->agremiacionNombre,
+            'especialidad' => $this->especialidad,
+            'estado_codigo' => $this->estadoCodigo,
+            'estado_descripcion' => $this->estadoDescripcion,
+            'mensaje' => $this->mensaje(),
         ];
     }
 }

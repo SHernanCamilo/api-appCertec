@@ -509,7 +509,7 @@ class WorkflowNotifier
         }
 
         return \App\Models\Config\ConfigUnidadFunResponsable::where('id_unidad_funcional', $idUnidadFuncional)
-            ->where('id_user', $empleadoId)
+            ->where('id_person', $empleadoId)
             ->exists();
     }
 

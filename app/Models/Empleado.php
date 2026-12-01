@@ -15,7 +15,7 @@ class Empleado extends Model
         'id_user',
         'id_empresa',
         'id_cargo',
-        'id_perfil_jornada',
+        'id_perfil',
         'numero_identificacion',
         'nombre',
         'email',
@@ -34,7 +34,7 @@ class Empleado extends Model
 
     protected $casts = [
         'estado'                 => 'boolean',
-        'id_perfil_jornada'      => 'integer',
+        'id_perfil'      => 'integer',
         'fecha_inicio_contrato'  => 'date',
         'fecha_fin_contrato'     => 'date',
         'created_at'             => 'datetime',
@@ -77,6 +77,6 @@ class Empleado extends Model
 
     public function perfilJornada()
     {
-        return $this->belongsTo(\App\Models\TalentoHumano\CuadroTurnos\PerfilJornada::class, 'id_perfil_jornada');
+        return $this->belongsTo(\App\Models\TalentoHumano\CuadroTurnos\PerfilJornada::class, 'id_perfil');
     }
 }

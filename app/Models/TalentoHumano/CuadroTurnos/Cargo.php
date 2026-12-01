@@ -26,13 +26,13 @@ final class Cargo extends Model
         'id_empresa',
         'descripcion',
         'estado',
-        'id_perfil_jornada',  // FK informativa — nullable
+        'id_perfil',  // FK informativa — nullable
     ];
 
     protected $casts = [
         'nivel_jerarquico'  => 'integer',
         'estado'            => 'boolean',
-        'id_perfil_jornada' => 'integer',
+        'id_perfil' => 'integer',
     ];
 
     // =========================================================================
@@ -45,7 +45,7 @@ final class Cargo extends Model
      */
     public function perfilJornada(): BelongsTo
     {
-        return $this->belongsTo(PerfilJornada::class, 'id_perfil_jornada');
+        return $this->belongsTo(PerfilJornada::class, 'id_perfil');
     }
 
     public function empresa(): BelongsTo

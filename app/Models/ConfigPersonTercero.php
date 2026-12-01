@@ -25,7 +25,7 @@ class ConfigPersonTercero extends Model
     protected $fillable = [
         'id_empresa',
         'id_cargo',
-        'id_perfil_jornada',
+        'id_perfil',
         'numero_identificacion',
         'nombre',
         'email',
@@ -49,7 +49,7 @@ class ConfigPersonTercero extends Model
         'fecha_fin_contrato'    => 'date',
         'created_at'            => 'datetime',
         'updated_at'            => 'datetime',
-        'id_perfil_jornada'     => 'integer',
+        'id_perfil'     => 'integer',
     ];
 
     // =========================================================================
@@ -73,7 +73,7 @@ class ConfigPersonTercero extends Model
 
     public function scopeConPerfil($query)
     {
-        return $query->whereNotNull('id_perfil_jornada');
+        return $query->whereNotNull('id_perfil');
     }
 
     public function scopeConPerfilCodigo($query, string $codigo)
@@ -103,7 +103,7 @@ class ConfigPersonTercero extends Model
     {
         return $this->belongsTo(
             \App\Models\TalentoHumano\CuadroTurnos\PerfilJornada::class,
-            'id_perfil_jornada'
+            'id_perfil'
         );
     }
 }
