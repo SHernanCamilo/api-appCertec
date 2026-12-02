@@ -19,6 +19,8 @@ use App\Http\Controllers\TalentoHumano\CuadroTurnos\PerfilJornadaController;
 use App\Http\Controllers\TalentoHumano\CuadroTurnos\HoraExtraController;
 use App\Http\Controllers\TalentoHumano\CuadroTurnos\CierreCuadroController;
 use App\Http\Controllers\TalentoHumano\CuadroTurnos\ConceptoController;
+use App\Http\Controllers\TalentoHumano\CuadroTurnos\CtParametroController;
+use App\Http\Controllers\TalentoHumano\CuadroTurnos\CambioSolicitudController;
 use App\Http\Controllers\CuadroTurnoPermisoController;
 
 /**
@@ -211,4 +213,19 @@ Route::middleware(['auth:api'])->group(function () {
     Route::get('conceptos/variables', [ConceptoController::class, 'variables']);
     Route::post('conceptos/probar-formula', [ConceptoController::class, 'probarFormula']);
     Route::apiResource('conceptos', ConceptoController::class);
+
+    // =========================================================================
+    // PARÁMETROS DEL CUADRO DE TURNOS
+    // =========================================================================
+    Route::get('parametros-cuadro', [CtParametroController::class, 'index']);
+    Route::put('parametros-cuadro/{clave}', [CtParametroController::class, 'update']);
+
+    // =========================================================================
+    // SOLICITUDES DE CONSENTIMIENTO PARA CAMBIO DE TURNO
+    // =========================================================================
+    Route::get('cambios-solicitudes', [CambioSolicitudController::class, 'index']);
+    Route::post('cambios-solicitudes', [CambioSolicitudController::class, 'store']);
+    Route::get('cambios-solicitudes/responder/{token}', [CambioSolicitudController::class, 'verRespuesta']);
+    Route::post('cambios-solicitudes/responder/{token}', [CambioSolicitudController::class, 'responder']);
+    Route::delete('cambios-solicitudes/{id}', [CambioSolicitudController::class, 'cancel']);
 });
