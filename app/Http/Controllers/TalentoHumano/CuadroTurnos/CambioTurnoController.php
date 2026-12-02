@@ -168,59 +168,148 @@ class CambioTurnoController extends Controller
 
     private function enviarCorreos(CtCambioSolicitud $solicitud, ?object $pOrigen, ?object $pDestino): void
     {
-        // Usar APP_FRONTEND_URL si está configurado, si no APP_URL
         $frontUrl = rtrim(config('app.frontend_url', config('app.url')), '/');
-        $tipo   = $solicitud->tipo === 'intercambio' ? 'intercambio' : 'cobertura';
-        $fecha  = $solicitud->fecha;
-        $expira = $solicitud->expira_at?->format('d/m/Y H:i') ?? 'N/A';
-        $motivo = $solicitud->motivo ? "Motivo: {$solicitud->motivo}\n\n" : '';
+        $tipo     = $solicitud->tipo === 'intercambio' ? 'intercambio' : 'cobertura';
+        $tipoTxt  = $solicitud->tipo === 'intercambio' ? 'Intercambio' : 'Cobertura';
+        $fecha    = $solicitud->fecha instanceof \Carbon\Carbon
+            ? $solicitud->fecha->format('d/m/Y')
+            : \Carbon\Carbon::parse($solicitud->fecha)->format('d/m/Y');
+        $expira   = $solicitud->expira_at?->format('d/m/Y H:i') ?? 'N/A';
+        $motivo   = $solicitud->motivo
+            ? '<p style="color:#374151;background:#f3f4f6;border-radius:8px;padding:10px 14px;font-size:.88rem;">📝 <strong>Motivo:</strong> ' . e($solicitud->motivo) . '</p>'
+            : '';
 
-        // ── Correo al empleado origen ──
+        // ── Correo al empleado origen ──────────────────────────────────
         if ($solicitud->email_origen) {
             try {
-                $url = "{$frontUrl}/turnos/cambio-consentimiento/{$solicitud->token_origen}";
-                Mail::raw(
-                    "Hola {$pOrigen?->nombre},\n\n"
-                    . "Se registró una solicitud de {$tipo} de turno para el día {$fecha}.\n"
-                    . "La contraparte es: {$pDestino?->nombre}.\n\n"
-                    . "{$motivo}"
-                    . "Por favor responde haciendo clic en el siguiente enlace:\n{$url}\n\n"
-                    . "⏰ Este enlace expira el: {$expira}\n\n"
-                    . "Si no puedes hacer clic, copia y pega la URL en tu navegador.\n\n"
-                    . "— Talento Humano",
-                    fn ($m) => $m
-                        ->to($solicitud->email_origen)
-                        ->subject("✅ Solicitud de {$tipo} de turno — {$fecha}")
+                $url  = "{$frontUrl}/turnos/cambio-consentimiento/{$solicitud->token_origen}";
+                $html = $this->htmlCorreo(
+                    nombre:        $pOrigen?->nombre ?? 'Empleado',
+                    tipoTxt:       $tipoTxt,
+                    fecha:         $fecha,
+                    contraparte:   $pDestino?->nombre ?? '',
+                    motivoHtml:    $motivo,
+                    url:           $url,
+                    expira:        $expira,
+                    esOrigen:      true,
+                );
+                Mail::html($html, fn ($m) => $m
+                    ->to($solicitud->email_origen)
+                    ->subject("📋 Solicitud de {$tipo} de turno — {$fecha}")
                 );
             } catch (\Throwable $e) {
                 Log::warning("No se pudo enviar email origen solicitud #{$solicitud->id}: {$e->getMessage()}");
             }
         } else {
-            Log::warning("Empleado origen (id={$solicitud->id_person_origen}) no tiene correo registrado. No se envió notificación.");
+            Log::warning("Empleado origen id={$solicitud->id_person_origen} sin email. No se notificó.");
         }
 
-        // ── Correo al empleado destino ──
+        // ── Correo al empleado destino ─────────────────────────────────
         if ($solicitud->email_destino) {
             try {
-                $url = "{$frontUrl}/turnos/cambio-consentimiento/{$solicitud->token_destino}";
-                Mail::raw(
-                    "Hola {$pDestino?->nombre},\n\n"
-                    . "{$pOrigen?->nombre} solicita un {$tipo} de turno contigo para el día {$fecha}.\n\n"
-                    . "{$motivo}"
-                    . "Por favor responde haciendo clic en el siguiente enlace:\n{$url}\n\n"
-                    . "⏰ Este enlace expira el: {$expira}\n\n"
-                    . "— Talento Humano",
-                    fn ($m) => $m
-                        ->to($solicitud->email_destino)
-                        ->subject("📋 {$pOrigen?->nombre} solicita {$tipo} de turno — {$fecha}")
+                $url  = "{$frontUrl}/turnos/cambio-consentimiento/{$solicitud->token_destino}";
+                $html = $this->htmlCorreo(
+                    nombre:        $pDestino?->nombre ?? 'Empleado',
+                    tipoTxt:       $tipoTxt,
+                    fecha:         $fecha,
+                    contraparte:   $pOrigen?->nombre ?? '',
+                    motivoHtml:    $motivo,
+                    url:           $url,
+                    expira:        $expira,
+                    esOrigen:      false,
+                );
+                Mail::html($html, fn ($m) => $m
+                    ->to($solicitud->email_destino)
+                    ->subject("📋 " . ($pOrigen?->nombre ?? 'Un compañero') . " solicita {$tipo} de turno — {$fecha}")
                 );
             } catch (\Throwable $e) {
                 Log::warning("No se pudo enviar email destino solicitud #{$solicitud->id}: {$e->getMessage()}");
             }
         } else {
-            Log::warning("Empleado destino (id={$solicitud->id_person_destino}) no tiene correo registrado. No se envió notificación.");
+            Log::warning("Empleado destino id={$solicitud->id_person_destino} sin email. No se notificó.");
         }
 
         $solicitud->update(['enviado_at' => now()]);
+    }
+
+    /** Genera el HTML del correo de consentimiento. */
+    private function htmlCorreo(
+        string $nombre,
+        string $tipoTxt,
+        string $fecha,
+        string $contraparte,
+        string $motivoHtml,
+        string $url,
+        string $expira,
+        bool   $esOrigen,
+    ): string {
+        $intro = $esOrigen
+            ? "Se registró una solicitud de <strong>{$tipoTxt}</strong> de turno para el día <strong>{$fecha}</strong>."
+            : "<strong>" . e($contraparte) . "</strong> solicita un <strong>{$tipoTxt}</strong> de turno contigo para el día <strong>{$fecha}</strong>.";
+
+        $contraparteHtml = $esOrigen
+            ? "<p style='color:#374151;'>Contraparte: <strong>" . e($contraparte) . "</strong></p>"
+            : '';
+
+        return <<<HTML
+        <!DOCTYPE html>
+        <html lang="es">
+        <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+        <body style="margin:0;padding:20px;background:#f9fafb;font-family:Arial,Helvetica,sans-serif;">
+          <div style="max-width:580px;margin:0 auto;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,.08);">
+
+            <!-- HEADER -->
+            <div style="background:#4f46e5;padding:24px 28px;">
+              <h2 style="color:#fff;margin:0;font-size:1.05rem;font-weight:800;">📋 Solicitud de {$tipoTxt} de Turno</h2>
+              <p style="color:#c7d2fe;margin:4px 0 0;font-size:.82rem;">Sistema Jade · Talento Humano · Medilaser</p>
+            </div>
+
+            <!-- BODY -->
+            <div style="padding:28px 28px 20px;">
+              <p style="color:#374151;font-size:.95rem;">Hola <strong>{$nombre}</strong>,</p>
+              <p style="color:#374151;">{$intro}</p>
+              {$contraparteHtml}
+              {$motivoHtml}
+
+              <!-- Aviso importante -->
+              <div style="background:#fef9c3;border:1px solid #fde047;border-radius:8px;padding:12px 16px;margin:18px 0;">
+                <p style="margin:0;color:#854d0e;font-size:.85rem;">
+                  ⚠ El cambio de turno <strong>NO se aplicará</strong> hasta que ambos empleados acepten la solicitud.
+                </p>
+              </div>
+
+              <!-- Botón de acción -->
+              <div style="text-align:center;margin:24px 0;">
+                <a href="{$url}"
+                   style="background:#4f46e5;color:#fff;padding:13px 32px;border-radius:9px;
+                          text-decoration:none;font-weight:800;font-size:.95rem;display:inline-block;">
+                  ✅ &nbsp;Ver solicitud y responder
+                </a>
+              </div>
+
+              <!-- Expiración -->
+              <div style="background:#f3f4f6;border-radius:8px;padding:10px 14px;margin-top:4px;">
+                <p style="margin:0;color:#6b7280;font-size:.82rem;">
+                  ⏰ Este enlace expira el: <strong>{$expira}</strong>
+                </p>
+              </div>
+
+              <!-- URL textual -->
+              <p style="color:#9ca3af;font-size:.75rem;margin-top:16px;">
+                Si el botón no funciona, copia y pega en tu navegador:<br>
+                <a href="{$url}" style="color:#6366f1;word-break:break-all;">{$url}</a>
+              </p>
+            </div>
+
+            <!-- FOOTER -->
+            <div style="background:#f3f4f6;padding:12px 28px;text-align:center;border-top:1px solid #e5e7eb;">
+              <p style="color:#9ca3af;font-size:.73rem;margin:0;">
+                Sistema Jade · Medilaser &nbsp;|&nbsp; Este correo es generado automáticamente, no responder.
+              </p>
+            </div>
+          </div>
+        </body>
+        </html>
+        HTML;
     }
 }
