@@ -128,7 +128,7 @@ class CambioTurnoController extends Controller
 
         $personas = DB::table('config_person_tercero')
             ->whereIn('id', [(int) $datos['id_person_origen'], (int) $datos['id_person_destino']])
-            ->get(['id', 'nombre', 'correo']);
+            ->get(['id', 'nombre', 'email']);
 
         $pOrigen  = $personas->firstWhere('id', (int) $datos['id_person_origen']);
         $pDestino = $personas->firstWhere('id', (int) $datos['id_person_destino']);
@@ -146,15 +146,15 @@ class CambioTurnoController extends Controller
             'respuesta_destino'    => 'pendiente',
             'token_origen'         => Str::random(64),
             'token_destino'        => Str::random(64),
-            'email_origen'         => $pOrigen?->correo,
-            'email_destino'        => $pDestino?->correo,
+            'email_origen'         => $pOrigen?->email,
+            'email_destino'        => $pDestino?->email,
             'expira_at'            => now()->addHours($plazoHoras),
             'creado_por'           => auth()->id(),
         ]);
 
         $this->enviarCorreos($solicitud, $pOrigen, $pDestino);
 
-        $emailsEnviados = collect([$pOrigen?->correo, $pDestino?->correo])->filter()->values();
+        $emailsEnviados = collect([$pOrigen?->email, $pDestino?->email])->filter()->values();
 
         return response()->json([
             'success'           => true,
@@ -168,7 +168,8 @@ class CambioTurnoController extends Controller
 
     private function enviarCorreos(CtCambioSolicitud $solicitud, ?object $pOrigen, ?object $pDestino): void
     {
-        $appUrl = rtrim(config('app.url'), '/');
+        // Usar APP_FRONTEND_URL si está configurado, si no APP_URL
+        $frontUrl = rtrim(config('app.frontend_url', config('app.url')), '/');
         $tipo   = $solicitud->tipo === 'intercambio' ? 'intercambio' : 'cobertura';
         $fecha  = $solicitud->fecha;
         $expira = $solicitud->expira_at?->format('d/m/Y H:i') ?? 'N/A';
@@ -177,7 +178,7 @@ class CambioTurnoController extends Controller
         // ── Correo al empleado origen ──
         if ($solicitud->email_origen) {
             try {
-                $url = "{$appUrl}/turnos/cambio-consentimiento/{$solicitud->token_origen}";
+                $url = "{$frontUrl}/turnos/cambio-consentimiento/{$solicitud->token_origen}";
                 Mail::raw(
                     "Hola {$pOrigen?->nombre},\n\n"
                     . "Se registró una solicitud de {$tipo} de turno para el día {$fecha}.\n"
@@ -201,7 +202,7 @@ class CambioTurnoController extends Controller
         // ── Correo al empleado destino ──
         if ($solicitud->email_destino) {
             try {
-                $url = "{$appUrl}/turnos/cambio-consentimiento/{$solicitud->token_destino}";
+                $url = "{$frontUrl}/turnos/cambio-consentimiento/{$solicitud->token_destino}";
                 Mail::raw(
                     "Hola {$pDestino?->nombre},\n\n"
                     . "{$pOrigen?->nombre} solicita un {$tipo} de turno contigo para el día {$fecha}.\n\n"
