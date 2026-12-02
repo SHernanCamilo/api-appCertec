@@ -81,8 +81,8 @@ class CambioSolicitudController extends Controller
         $plazoHoras = (int) ($plazoParam?->valor ?? 48);
 
         // Obtener emails de los empleados
-        $emailOrigen  = DB::table('config_person_tercero')->where('id', $data['id_person_origen'])->value('correo');
-        $emailDestino = DB::table('config_person_tercero')->where('id', $data['id_person_destino'])->value('correo');
+        $emailOrigen  = DB::table('config_person_tercero')->where('id', $data['id_person_origen'])->value('email');
+        $emailDestino = DB::table('config_person_tercero')->where('id', $data['id_person_destino'])->value('email');
 
         $solicitud = CtCambioSolicitud::create([
             ...$data,
@@ -271,7 +271,7 @@ class CambioSolicitudController extends Controller
     {
         $personas = DB::table('config_person_tercero')
             ->whereIn('id', [$solicitud->id_person_origen, $solicitud->id_person_destino])
-            ->get(['id', 'nombre', 'correo']);
+            ->get(['id', 'nombre', 'email']);
 
         $origen  = $personas->firstWhere('id', $solicitud->id_person_origen);
         $destino = $personas->firstWhere('id', $solicitud->id_person_destino);
