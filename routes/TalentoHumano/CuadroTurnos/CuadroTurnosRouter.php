@@ -30,6 +30,9 @@ use App\Http\Controllers\CuadroTurnoPermisoController;
  * Middleware: auth:api, check.user.active
  */
 
+// NOTA: Las rutas públicas `cambios-solicitudes/responder/{token}` (verRespuesta / responder)
+// se registran SIN auth directamente en routes/api.php, fuera de este archivo.
+
 Route::middleware(['auth:api'])->group(function () {
 
     // =========================================================================
@@ -222,10 +225,9 @@ Route::middleware(['auth:api'])->group(function () {
 
     // =========================================================================
     // SOLICITUDES DE CONSENTIMIENTO PARA CAMBIO DE TURNO
+    // (las rutas públicas /responder/{token} están fuera del grupo auth:api)
     // =========================================================================
     Route::get('cambios-solicitudes', [CambioSolicitudController::class, 'index']);
     Route::post('cambios-solicitudes', [CambioSolicitudController::class, 'store']);
-    Route::get('cambios-solicitudes/responder/{token}', [CambioSolicitudController::class, 'verRespuesta']);
-    Route::post('cambios-solicitudes/responder/{token}', [CambioSolicitudController::class, 'responder']);
     Route::delete('cambios-solicitudes/{id}', [CambioSolicitudController::class, 'cancel']);
 });

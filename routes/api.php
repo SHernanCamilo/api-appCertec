@@ -271,6 +271,13 @@ Route::middleware(['auth:api', 'check.user.active'])->prefix('workflow')->group(
     require __DIR__ . '/Workflow/WorkflowRouter.php';
 });
 
+// RUTAS PÚBLICAS de Cuadro de Turnos — respuesta de consentimiento por token (sin auth).
+// El empleado responde desde el enlace del email, sin iniciar sesión.
+Route::prefix('turnos')->group(function () {
+    Route::get('cambios-solicitudes/responder/{token}', [\App\Http\Controllers\TalentoHumano\CuadroTurnos\CambioSolicitudController::class, 'verRespuesta']);
+    Route::post('cambios-solicitudes/responder/{token}', [\App\Http\Controllers\TalentoHumano\CuadroTurnos\CambioSolicitudController::class, 'responder']);
+});
+
 // Rutas de Cuadro de Turnos → routes/TalentoHumano/CuadroTurnos/CuadroTurnosRouter.php
 Route::middleware(['auth:api', 'check.user.active'])->prefix('turnos')->group(function () {
     require __DIR__ . '/TalentoHumano/CuadroTurnos/CuadroTurnosRouter.php';
