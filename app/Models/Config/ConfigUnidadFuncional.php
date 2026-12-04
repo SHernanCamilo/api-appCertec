@@ -58,8 +58,8 @@ class ConfigUnidadFuncional extends Model
             \App\Models\Empleado::class,
             'config_unidades_fun_usuarios',
             'id_unidad_funcional',
-            'id_user'
-        )->withTimestamps();
+            'id_person'
+        )->withPivot('id_user')->withTimestamps();
     }
 
     public function responsables()
@@ -68,8 +68,8 @@ class ConfigUnidadFuncional extends Model
             Empleado::class,
             'config_unidades_fun_responsable',
             'id_unidad_funcional',
-            'id_user'
-        )->withTimestamps();
+            'id_person'
+        )->withPivot('id_user')->withTimestamps();
     }
 
     public function grupos()

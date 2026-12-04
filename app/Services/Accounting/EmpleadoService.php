@@ -58,6 +58,7 @@ class EmpleadoService
         $validator = Validator::make($data, [
             'id_empresa' => 'required|exists:ent_empresas,id',
             'id_cargo' => 'nullable|exists:config_cargo,id_cargo',
+            'id_perfil' => 'nullable|exists:humtal_perfiles_jornada,id',
             'numero_identificacion' => 'required|string|max:50|unique:config_person_tercero,numero_identificacion',
             'nombre' => 'required|string|max:255',
             'email' => 'nullable|email|max:255|unique:config_person_tercero,email',
@@ -100,6 +101,7 @@ class EmpleadoService
         $validator = Validator::make($data, [
             'id_empresa' => 'sometimes|required|exists:ent_empresas,id',
             'id_cargo' => 'nullable|exists:config_cargo,id_cargo',
+            'id_perfil' => 'nullable|exists:humtal_perfiles_jornada,id',
             'numero_identificacion' => 'sometimes|required|string|max:50|unique:config_person_tercero,numero_identificacion,'.$id,
             'nombre' => 'sometimes|required|string|max:255',
             'email' => 'nullable|email|max:255|unique:config_person_tercero,email,'.$id,

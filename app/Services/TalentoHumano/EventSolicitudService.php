@@ -194,7 +194,7 @@ class EventSolicitudService
 
         return \App\Models\Config\ConfigUnidadFuncional::query()
             ->activas()
-            ->whereHas('responsables', fn($q) => $q->where('config_unidades_fun_responsable.id_user', $empleadoId))
+            ->whereHas('responsables', fn($q) => $q->where('config_unidades_fun_responsable.id_person', $empleadoId))
             ->when($empresaId, fn($q, $id) => $q->where('id_empresa', $id))
             ->orderBy('nombre')
             ->get(['id', 'codigo', 'nombre', 'id_empresa', 'id_sucursal', 'id_sede']);
@@ -220,7 +220,7 @@ class EventSolicitudService
             ->select('id', 'nombre', 'email', 'numero_identificacion')
             ->where('estado', true)
             ->whereIn('id', function ($sub) use ($unidadIds) {
-                $sub->select('id_user')
+                $sub->select('id_person')
                     ->from('config_unidades_fun_usuarios')
                     ->whereIn('id_unidad_funcional', $unidadIds);
             })
@@ -254,7 +254,7 @@ class EventSolicitudService
             ->where('estado', true)
             ->when($empresaId, fn($q, $id) => $q->where('id_empresa', $id))
             ->whereIn('id', function ($sub) use ($unidadIds) {
-                $sub->select('id_user')
+                $sub->select('id_person')
                     ->from('config_unidades_fun_usuarios')
                     ->whereIn('id_unidad_funcional', $unidadIds);
             })

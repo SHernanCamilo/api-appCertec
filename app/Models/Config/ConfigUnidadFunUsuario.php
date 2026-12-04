@@ -11,11 +11,13 @@ class ConfigUnidadFunUsuario extends Model
 
     protected $fillable = [
         'id_unidad_funcional',
+        'id_person',
         'id_user',
     ];
 
     protected $casts = [
         'id_unidad_funcional' => 'integer',
+        'id_person' => 'integer',
         'id_user' => 'integer',
     ];
 
@@ -26,6 +28,6 @@ class ConfigUnidadFunUsuario extends Model
 
     public function persona()
     {
-        return $this->belongsTo(Empleado::class, 'id_user');
+        return $this->belongsTo(Empleado::class, 'id_person');
     }
 }

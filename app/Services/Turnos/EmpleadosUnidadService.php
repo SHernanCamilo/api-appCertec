@@ -35,12 +35,12 @@ class EmpleadosUnidadService
     {
         return DB::table('config_unidades_fun_usuarios')
             ->where('config_unidades_fun_usuarios.id_unidad_funcional', $unidadId)
-            ->join('users', 'config_unidades_fun_usuarios.id_user', '=', 'users.id')
+            ->join('config_person_tercero', 'config_unidades_fun_usuarios.id_person', '=', 'config_person_tercero.id')
             ->select(
-                'users.id',
-                'users.name as nombre',
-                'users.email',
-                'users.numero_identificacion',
+                'config_person_tercero.id',
+                'config_person_tercero.nombre',
+                'config_person_tercero.email',
+                'config_person_tercero.numero_identificacion',
                 DB::raw("'user' as tipo"),
                 DB::raw("NULL as unidad_tercero")
             )
@@ -54,7 +54,7 @@ class EmpleadosUnidadService
     {
         return DB::table('config_unidades_fun_terceros')
             ->where('config_unidades_fun_terceros.id_unidad_funcional', $unidadId)
-            ->join('config_person_tercero', 'config_unidades_fun_terceros.id_tercero', '=', 'config_person_tercero.id')
+            ->join('config_person_tercero', 'config_unidades_fun_terceros.id_person', '=', 'config_person_tercero.id')
             ->select(
                 'config_person_tercero.id',
                 'config_person_tercero.nombre',
@@ -73,14 +73,15 @@ class EmpleadosUnidadService
     {
         $yaExiste = DB::table('config_unidades_fun_terceros')
             ->where('id_unidad_funcional', $unidadId)
-            ->where('id_tercero', $terceroId)
+            ->where('id_person', $terceroId)
             ->exists();
 
         if ($yaExiste) return false;
 
         DB::table('config_unidades_fun_terceros')->insert([
             'id_unidad_funcional' => $unidadId,
-            'id_tercero'          => $terceroId,
+            'id_person'           => $terceroId,
+            'id_user'             => auth()->id(),
             'created_at'          => now(),
             'updated_at'          => now(),
         ]);
@@ -95,7 +96,7 @@ class EmpleadosUnidadService
     {
         return DB::table('config_unidades_fun_terceros')
             ->where('id_unidad_funcional', $unidadId)
-            ->where('id_tercero', $terceroId)
+            ->where('id_person', $terceroId)
             ->delete() > 0;
     }
 

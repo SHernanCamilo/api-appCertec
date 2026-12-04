@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\TalentoHumano\CuadroTurnos;
 
 use App\Http\Controllers\Controller;
+use App\Services\TalentoHumano\CuadroTurnos\CuadroAuditoriaService;
 use App\Models\TalentoHumano\CuadroTurnos\CtCuadro;
 use App\Services\TalentoHumano\CuadroTurnos\CuadroTurnoService;
 use Illuminate\Http\Request;
@@ -119,6 +120,50 @@ class CuadroController extends Controller
     }
 
     /**
+     * GET /api/turnos/cuadros/{id}/roster
+     * Vista de equipo: personas x dias del mes con totales y cobertura.
+     */
+    public function roster(int $id, \App\Services\TalentoHumano\CuadroTurnos\RosterService $roster): JsonResponse
+    {
+        $cuadro = CtCuadro::with('grupo')->findOrFail($id);
+        $idUnidad = $cuadro->id_unidad_funcional ?? $cuadro->grupo?->id_unidad_funcional;
+
+        if ($idUnidad && !(new \App\Services\TalentoHumano\CuadroTurnos\AccessControlService(auth()->user()))->tieneAccesoUnidad((int) $idUnidad)) {
+            return response()->json(['success' => false, 'message' => 'No tienes acceso a esta unidad.'], 403);
+        }
+
+        return response()->json(['success' => true, 'data' => $roster->obtener($id)]);
+    }
+
+    /**
+     * GET /api/turnos/cuadros/{id}/historial
+     * Bitacora del cuadro: quien lo cargo, modifico, publico, cerro o elimino, y cuantas cargas masivas tuvo.
+     */
+    public function historial(Request $request, int $id): JsonResponse
+    {
+        $limite = min(max((int) $request->query('limite', 200), 1), 1000);
+
+        $registros = \App\Models\TalentoHumano\CuadroTurnos\CtAuditoria::query()
+            ->from('humtal_ct_auditoria as a')
+            ->leftJoin('users as u', 'u.id', '=', 'a.id_user')
+            ->leftJoin('config_person_tercero as p', 'p.id', '=', 'a.id_person')
+            ->where('a.id_cuadro', $id)
+            ->orderByDesc('a.id')
+            ->limit($limite)
+            ->select('a.*', 'u.name as usuario', 'p.nombre as persona')
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'data'    => $registros,
+            'resumen' => [
+                'cargas_masivas' => $registros->where('accion', 'carga_masiva')->count(),
+                'eliminaciones'  => $registros->where('accion', 'eliminar')->count(),
+            ],
+        ]);
+    }
+
+    /**
      * DELETE /api/turnos/cuadros/{id}
      * Solo se puede eliminar si está en borrador.
      */
@@ -134,8 +179,14 @@ class CuadroController extends Controller
                 ], 422);
             }
 
-            $cuadro->asignaciones()->delete();
-            $cuadro->delete();
+            // Modelo por modelo para que cada asignacion eliminada quede en la bitacora.
+            CuadroAuditoriaService::iniciarLote();
+            try {
+                $cuadro->asignaciones()->get()->each->delete();
+                $cuadro->delete();
+            } finally {
+                CuadroAuditoriaService::finalizarLote();
+            }
 
             return response()->json([
                 'success' => true,

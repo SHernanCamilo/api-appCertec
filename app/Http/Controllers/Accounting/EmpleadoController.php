@@ -56,15 +56,18 @@ class EmpleadoController extends Controller
         }
     }
 
-    public function cargos(): JsonResponse
+        public function cargos(): JsonResponse
     {
         $cargos = \App\Models\Cargo::query()
             ->where('estado', true)
             ->orderBy('nombre_cargo')
             ->get(['id_cargo', 'nombre_cargo']);
-
-        return response()->json(['success' => true, 'data' => $cargos]);
-    }
+        $perfiles = \App\Models\TalentoHumano\CuadroTurnos\PerfilJornada::query()
+            ->activos()
+            ->orderBy('nombre')
+            ->get(['id','codigo','nombre','descripcion','icono']);
+        return response()->json(['success' => true, 'data' => $cargos, 'perfiles' => $perfiles]);
+        }
 
     public function porDocumento(Request $request): JsonResponse
     {

@@ -91,11 +91,16 @@ class UnidadFuncionalController extends Controller
                     'codigo' => $unidad->codigo,
                     'nombre' => $unidad->nombre,
                     'id_empresa' => $unidad->id_empresa,
+                    'id_sucursal' => $unidad->id_sucursal,
                     'id_sede' => $unidad->id_sede,
                     'estado' => $unidad->estado,
                     'empresa' => $unidad->empresa ? [
                         'id' => $unidad->empresa->id,
                         'nombre' => $unidad->empresa->nombre,
+                    ] : null,
+                    'sucursal' => $unidad->sucursal ? [
+                        'id' => $unidad->sucursal->id,
+                        'nombre' => $unidad->sucursal->nombre,
                     ] : null,
                     'sede' => $unidad->sede ? [
                         'id' => $unidad->sede->id,
@@ -227,18 +232,18 @@ class UnidadFuncionalController extends Controller
 
             // Construir query: id_user referencia a config_person_tercero (terceros/empleados)
             $query = \DB::table('config_unidades_fun_usuarios as cfu')
-                ->join('config_person_tercero as t', 'cfu.id_user', '=', 't.id')
+                ->join('config_person_tercero as t', 'cfu.id_person', '=', 't.id')
                 ->where('cfu.id_unidad_funcional', $id)
                 ->select(
-                    'cfu.id_user as id',
+                    'cfu.id_person as id',
                     't.nombre',
                     't.email',
                     't.numero_identificacion',
                     't.id_empresa',
                     'cfu.id_unidad_funcional as id_unidad',
                     \DB::raw('CASE 
-                        WHEN cfu.id_user IN (
-                            SELECT id_user 
+                        WHEN cfu.id_person IN (
+                            SELECT id_person 
                             FROM config_unidades_fun_responsable 
                             WHERE id_unidad_funcional = cfu.id_unidad_funcional
                         ) THEN 1 
@@ -251,7 +256,7 @@ class UnidadFuncionalController extends Controller
                 $query->whereIn('cfu.id_unidad_funcional', function ($subquery) use ($user) {
                     $subquery->select('id_unidad_funcional')
                         ->from('config_unidades_fun_responsable')
-                        ->where('id_user', $user->id);
+                        ->whereIn('id_person', $accessControl->empleadoIds());
                 });
             }
             // Si es EMPRESA_ADMIN o SUPER_ADMIN, ve todos
@@ -316,18 +321,18 @@ class UnidadFuncionalController extends Controller
 
             // ── 1) EMPLEADOS (misma query que empleados()) ──────────────────
             $query = \DB::table('config_unidades_fun_usuarios as cfu')
-                ->join('config_person_tercero as t', 'cfu.id_user', '=', 't.id')
+                ->join('config_person_tercero as t', 'cfu.id_person', '=', 't.id')
                 ->where('cfu.id_unidad_funcional', $id)
                 ->select(
-                    'cfu.id_user as id',
+                    'cfu.id_person as id',
                     't.nombre',
                     't.email',
                     't.numero_identificacion',
                     't.id_empresa',
                     'cfu.id_unidad_funcional as id_unidad',
                     \DB::raw('CASE 
-                        WHEN cfu.id_user IN (
-                            SELECT id_user 
+                        WHEN cfu.id_person IN (
+                            SELECT id_person 
                             FROM config_unidades_fun_responsable 
                             WHERE id_unidad_funcional = cfu.id_unidad_funcional
                         ) THEN 1 
@@ -339,7 +344,7 @@ class UnidadFuncionalController extends Controller
                 $query->whereIn('cfu.id_unidad_funcional', function ($subquery) use ($user) {
                     $subquery->select('id_unidad_funcional')
                         ->from('config_unidades_fun_responsable')
-                        ->where('id_user', $user->id);
+                        ->whereIn('id_person', $accessControl->empleadoIds());
                 });
             }
 

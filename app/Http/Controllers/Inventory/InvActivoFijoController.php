@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Inventory;
 use App\Http\Controllers\Controller;
 use App\Models\Inventory\InvTrazActivo;
 use App\Services\Inventory\ActivoFijoService;
+use App\Services\Inventory\PlacaOcrService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -29,7 +30,8 @@ use Illuminate\Http\Request;
 class InvActivoFijoController extends Controller
 {
     public function __construct(
-        private readonly ActivoFijoService $activos
+        private readonly ActivoFijoService $activos,
+        private readonly PlacaOcrService $ocr
     ) {}
 
     // =========================================================================
@@ -65,6 +67,71 @@ class InvActivoFijoController extends Controller
         );
 
         return $this->responder($resultado);
+    }
+
+    /**
+     * POST /api/inventario/activos-fijos/ocr-placa
+     *
+     * Proxy hacia el OCR de placas (API Python con EasyOCR). El navegador
+     * manda un frame de la cámara en base64 + un id de sesión (`sid`) + un
+     * recuadro de encuadre opcional (`roi`). El OCR vota entre los frames de
+     * la misma sesión; mientras `confirmado` sea false hay que seguir mandando
+     * frames, y cuando sea true se toma `estable` como el código de la placa.
+     *
+     * Body:
+     *   image: string (data URL o base64 puro)  — requerido
+     *   sid:   string (id de sesión de captura)  — requerido
+     *   roi:   { x,y,w,h } fracciones 0..1       — opcional
+     */
+    public function ocrPlaca(Request $request): JsonResponse
+    {
+        $validado = $request->validate([
+            'image'   => 'required|string',
+            'sid'     => 'required|string|max:120',
+            'roi'     => 'nullable|array',
+            'roi.x'   => 'required_with:roi|numeric|min:0|max:1',
+            'roi.y'   => 'required_with:roi|numeric|min:0|max:1',
+            'roi.w'   => 'required_with:roi|numeric|min:0|max:1',
+            'roi.h'   => 'required_with:roi|numeric|min:0|max:1',
+        ]);
+
+        $resultado = $this->ocr->frame(
+            $validado['image'],
+            $validado['sid'],
+            $validado['roi'] ?? null
+        );
+
+        if (!($resultado['success'] ?? false)) {
+            return response()->json([
+                'success' => false,
+                'message' => $resultado['message'] ?? 'No se pudo procesar la imagen.',
+            ], $resultado['code'] ?? 502);
+        }
+
+        return response()->json([
+            'success' => true,
+            'data'    => $resultado['data'] ?? [],
+        ]);
+    }
+
+    /**
+     * POST /api/inventario/activos-fijos/ocr-placa/reset
+     *
+     * Reinicia la votación acumulada del OCR para una sesión de captura.
+     * Útil al abrir la cámara de nuevo o cambiar de activo.
+     */
+    public function ocrPlacaReset(Request $request): JsonResponse
+    {
+        $validado = $request->validate([
+            'sid' => 'required|string|max:120',
+        ]);
+
+        $resultado = $this->ocr->reset($validado['sid']);
+
+        return response()->json([
+            'success' => (bool) ($resultado['success'] ?? false),
+            'data'    => $resultado['data'] ?? [],
+        ], ($resultado['success'] ?? false) ? 200 : ($resultado['code'] ?? 502));
     }
 
     /**

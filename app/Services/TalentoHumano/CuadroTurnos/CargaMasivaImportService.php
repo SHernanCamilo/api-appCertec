@@ -29,6 +29,10 @@ class CargaMasivaImportService
      * @param int $mes Mes (del request)
      * @return array Resultado con exitosas, errores, totales
      */
+    private ?ValidadorAsignacionService $validador = null;
+    private ?int $idEmpresaCarga = null;
+    private array $advertencias = [];
+
     public function importar(string $filePath, int $idUnidad, int $anio, int $mes): array
     {
         $spreadsheet = IOFactory::load($filePath);
@@ -49,16 +53,42 @@ class CargaMasivaImportService
             ];
         }
 
+        // El cuadro debe estar abierto: ni bloqueado por cierre, ni publicado/cerrado.
+        if ((new CierreCuadroService())->estaBloqueado($idUnidad, $anio, $mes)) {
+            return [
+                'exitosas' => 0,
+                'errores' => [['fila' => 0, 'mensaje' => 'El cuadro de este periodo esta bloqueado por cierre. No se puede cargar.']],
+                'total' => 0,
+            ];
+        }
+
+        $cuadroDestino = CtCuadro::find($idCuadro);
+        if ($cuadroDestino && !$cuadroDestino->esBorrador()) {
+            return [
+                'exitosas' => 0,
+                'errores' => [['fila' => 0, 'mensaje' => "El cuadro esta en estado '{$cuadroDestino->estado}'. Solo se puede cargar sobre un cuadro en borrador."]],
+                'total' => 0,
+            ];
+        }
+
+        // Validacion de jornada (horas por dia y semana, descansos) con los parametros vigentes.
+        $this->validador = new ValidadorAsignacionService();
+        $this->idEmpresaCarga = $idEmpresa;
+        $this->advertencias = [];
+
         // Cargar festivos del mes
         $festivos = $this->obtenerFestivosMes($anio, $mes);
+
+        // Todas las filas de esta carga quedan agrupadas en un lote de auditoria.
+        $lote = CuadroAuditoriaService::iniciarLote();
 
         $exitosas = 0;
         $errores = [];
         $empleadosProcesados = []; // Para controlar prioridad hoja 2 > hoja 1
 
         // Obtener hojas
-        $sheetRapido = $this->getSheet($spreadsheet, 0);
-        $sheetDetalle = $this->getSheet($spreadsheet, 1);
+        $sheetDetalle = $this->getSheetByName($spreadsheet, 'Detalle por Dia') ?? $this->getSheet($spreadsheet, 0);
+        $sheetRapido  = $this->getSheetByName($spreadsheet, 'Llenado Rapido')  ?? $this->getSheet($spreadsheet, 1);
 
         // ????????? Detectar si ambas hojas tienen datos para los mismos empleados ?????????
         $empleadosHoja1 = $this->detectarEmpleadosConDatos($sheetRapido, 'rapida');
@@ -95,7 +125,16 @@ class CargaMasivaImportService
             $errores = array_merge($errores, $resultado['errores']);
         }
 
+        CuadroAuditoriaService::registrar('cuadro', 'carga_masiva', [
+            'id_cuadro'           => $idCuadro,
+            'id_unidad_funcional' => $idUnidad,
+            'id_entidad'          => $idCuadro,
+            'datos_despues'       => ['anio' => $anio, 'mes' => $mes, 'exitosas' => $exitosas, 'errores' => count($errores)],
+        ]);
+        CuadroAuditoriaService::finalizarLote();
+
         Log::info('Carga masiva completada', [
+            'lote' => $lote,
             'id_unidad' => $idUnidad,
             'anio' => $anio,
             'mes' => $mes,
@@ -106,6 +145,8 @@ class CargaMasivaImportService
         return [
             'exitosas' => $exitosas,
             'errores' => $errores,
+            'advertencias' => $this->advertencias,
+            'lote' => $lote,
             'total' => $exitosas + count($errores),
         ];
     }
@@ -172,6 +213,22 @@ class CargaMasivaImportService
                 // Saltar festivos si no trabaja festivos
                 if (!$trabajaFestivos && in_array($fecha->toDateString(), $festivos)) continue;
 
+                if (!$esDescanso) {
+                    $validacion = $this->validador->validar(
+                        $idEmpleado, $fecha->toDateString(), (int) $plantilla['id'], false, [], $this->idEmpresaCarga
+                    );
+                    if ($validacion['errores']) {
+                        $errores[] = [
+                            'fila' => $row,
+                            'mensaje' => "Dia {$d}: " . implode(' ', $validacion['errores']),
+                        ];
+                        continue;
+                    }
+                    foreach ($validacion['advertencias'] as $aviso) {
+                        $this->advertencias[] = ['fila' => $row, 'mensaje' => "Dia {$d}: {$aviso}"];
+                    }
+                }
+
                 try {
                     CtAsignacion::updateOrCreate(
                         [
@@ -186,6 +243,7 @@ class CargaMasivaImportService
                             'observacion' => 'Carga masiva',
                         ]
                     );
+                    $this->validador->recordar($idEmpleado, $fecha->toDateString(), $esDescanso ? null : (int) $plantilla['id'], $esDescanso);
                     $exitosas++;
                 } catch (\Exception $e) {
                     $errores[] = [
@@ -249,6 +307,22 @@ class CargaMasivaImportService
                     }
                 }
 
+                if (!$esDescanso) {
+                    $validacion = $this->validador->validar(
+                        $idEmpleado, $fecha->toDateString(), (int) $plantilla['id'], false, [], $this->idEmpresaCarga
+                    );
+                    if ($validacion['errores']) {
+                        $errores[] = [
+                            'fila' => $row,
+                            'mensaje' => "Dia {$d}: " . implode(' ', $validacion['errores']),
+                        ];
+                        continue;
+                    }
+                    foreach ($validacion['advertencias'] as $aviso) {
+                        $this->advertencias[] = ['fila' => $row, 'mensaje' => "Dia {$d}: {$aviso}"];
+                    }
+                }
+
                 try {
                     CtAsignacion::updateOrCreate(
                         [
@@ -263,6 +337,7 @@ class CargaMasivaImportService
                             'observacion' => 'Carga masiva',
                         ]
                     );
+                    $this->validador->recordar($idEmpleado, $fecha->toDateString(), $esDescanso ? null : (int) $plantilla['id'], $esDescanso);
                     $exitosas++;
                 } catch (\Exception $e) {
                     $errores[] = [
@@ -316,9 +391,17 @@ class CargaMasivaImportService
      */
     private function obtenerOCrearCuadro(int $idUnidad, int $anio, int $mes): ?int
     {
-        $cuadro = CtCuadro::where('id_unidad_funcional', $idUnidad)
-            ->where('anio', $anio)
+        // El cuadro puede existir ligado a la unidad (id_unidad_funcional) o a traves del grupo
+        // de la unidad (flujo contexto-cuadro). Se buscan ambos para no duplicarlo.
+        $cuadro = CtCuadro::where('anio', $anio)
             ->where('mes', $mes)
+            ->where(function ($q) use ($idUnidad) {
+                $q->where('id_unidad_funcional', $idUnidad)
+                  ->orWhereIn('id_grupo', function ($sub) use ($idUnidad) {
+                      $sub->select('id')->from('humtal_ct_grupos')->where('id_unidad_funcional', $idUnidad);
+                  });
+            })
+            ->orderBy('id')
             ->first();
 
         if ($cuadro) return $cuadro->id;
@@ -352,6 +435,21 @@ class CargaMasivaImportService
     /**
      * Obtiene una hoja por +?ndice de forma segura.
      */
+
+    /**
+     * Obtiene una hoja por nombre (insensible a mayusculas).
+     */
+    private function getSheetByName($spreadsheet, string $name)
+    {
+        foreach ($spreadsheet->getAllSheets() as $sheet) {
+            if (strtolower(trim($sheet->getTitle())) === strtolower(trim($name))) {
+                return $sheet;
+            }
+        }
+        return null;
+    }
+
+
     private function getSheet($spreadsheet, int $index)
     {
         try {

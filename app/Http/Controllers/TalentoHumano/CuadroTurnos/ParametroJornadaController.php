@@ -12,7 +12,7 @@ class ParametroJornadaController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $query = ParametroJornada::with('empresa')->orderByDesc('vigente_desde');
+        $query = ParametroJornada::with(['empresa','perfil'])->orderByDesc('vigente_desde');
 
         // Filtro por empresa segun el nivel de acceso del usuario
         $user = auth()->user();
@@ -59,6 +59,10 @@ class ParametroJornadaController extends Controller
             'horas_max_dia'           => 'required|numeric|min:1|max:24',
             'horas_max_semana'        => 'required|numeric|min:1|max:168',
             'horas_max_mes'           => 'nullable|numeric|min:1',
+            'horas_extra_max_dia'     => 'sometimes|required|numeric|min:0|max:12',
+            'horas_extra_max_semana'  => 'sometimes|required|numeric|min:0|max:60',
+            'descanso_min_entre_turnos_horas' => 'nullable|numeric|min:0|max:24',
+            'dias_descanso_min_semana' => 'sometimes|required|integer|min:0|max:6',
             'jornada_diurna_inicio'   => 'required',
             'jornada_diurna_fin'      => 'required',
             'jornada_nocturna_inicio' => 'required',
@@ -93,6 +97,10 @@ class ParametroJornadaController extends Controller
             'horas_max_dia'           => 'required|numeric|min:1|max:24',
             'horas_max_semana'        => 'required|numeric|min:1|max:168',
             'horas_max_mes'           => 'nullable|numeric|min:1',
+            'horas_extra_max_dia'     => 'sometimes|required|numeric|min:0|max:12',
+            'horas_extra_max_semana'  => 'sometimes|required|numeric|min:0|max:60',
+            'descanso_min_entre_turnos_horas' => 'nullable|numeric|min:0|max:24',
+            'dias_descanso_min_semana' => 'sometimes|required|integer|min:0|max:6',
             'jornada_diurna_inicio'   => 'required',
             'jornada_diurna_fin'      => 'required',
             'jornada_nocturna_inicio' => 'required',

@@ -1,12 +1,8 @@
 <?php
-
 namespace App\Services\TalentoHumano\CuadroTurnos;
 
 use App\Models\TalentoHumano\CuadroTurnos\CtPlantilla;
-use App\Models\TalentoHumano\CuadroTurnos\CtAsignacion;
-use App\Models\TalentoHumano\CuadroTurnos\CtCuadro;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
-use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
@@ -16,141 +12,53 @@ use Carbon\Carbon;
 
 class CargaMasivaExportService
 {
-    /**
-     * Genera el archivo Excel con formato para carga masiva.
-     *
-     * @param int $idUnidad ID de la unidad funcional
-     * @param int $anio Anio
-     * @param int $mes Mes (1-12)
-     * @return Spreadsheet
-     */
+    // Colores de marca
+    private const AZUL_MARCA   = '1E3A5F';
+    private const AZUL_CLARO   = 'DBEAFE';
+    private const GRIS_HEADER  = 'F9FAFB';
+    private const ROJO_FONDO   = 'FEF2F2';
+    private const ROJO_TEXTO   = 'DC2626';
+    private const VERDE_FONDO  = 'D1FAE5';
+    private const AMARILLO     = 'FEF3C7';
+    private const BORDE        = 'E5E7EB';
+    private const BORDE_MEDIO  = 'D1D5DB';
+
+    // Dias en espanol abreviados (domingo=0 ... sabado=6)
+    private const DIAS_ES = ['Do', 'Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sa'];
+
+    // =========================================================================
+    // PUNTO DE ENTRADA
+    // =========================================================================
+
     public function generarFormato(int $idUnidad, int $anio, int $mes): Spreadsheet
     {
-        // Obtener datos
-        $unidad = DB::table('config_unidades_funcionales')->find($idUnidad);
+        $unidad    = DB::table('config_unidades_funcionales')->find($idUnidad);
         $idEmpresa = $unidad->id_empresa ?? null;
         $empleados = $this->obtenerEmpleados($idUnidad);
         $plantillas = $this->obtenerPlantillas($idEmpresa);
-        $diasEnMes = Carbon::create($anio, $mes, 1)->daysInMonth;
+        $diasEnMes  = Carbon::create($anio, $mes, 1)->daysInMonth;
 
         $spreadsheet = new Spreadsheet();
+        $spreadsheet->getProperties()
+            ->setCreator('Jade Plataforma')
+            ->setTitle("Turnos {$unidad->nombre} - " . Carbon::create($anio, $mes, 1)->format('m/Y'))
+            ->setDescription('Formato de carga masiva de turnos generado por Jade');
 
-        // Hoja 1: Llenado rapido
-        $this->crearHojaLlenadoRapido($spreadsheet, $empleados, $plantillas, $unidad, $anio, $mes);
-
-        // Hoja 2: Detalle por dia
+        // Hoja 1: Detalle por dia (principal)
         $this->crearHojaDetalleDia($spreadsheet, $empleados, $plantillas, $unidad, $anio, $mes, $diasEnMes);
+        // Hoja 2: Llenado rapido
+        $this->crearHojaLlenadoRapido($spreadsheet, $empleados, $plantillas, $unidad, $anio, $mes);
+        // Hoja 3: Catalogo de codigos
+        $this->crearHojaCatalogo($spreadsheet, $plantillas, $unidad->nombre ?? '');
 
-        // Hoja 3: Codigos validos (referencia)
-        $this->crearHojaCodigosValidos($spreadsheet, $plantillas);
-
-        // Activar hoja 1 por defecto
         $spreadsheet->setActiveSheetIndex(0);
-
         return $spreadsheet;
     }
 
-    /**
-     * Hoja 1: Llenado rapido ��� una columna "TURNO TODO EL MES" por empleado.
-     */
-    private function crearHojaLlenadoRapido(
-        Spreadsheet $spreadsheet,
-        array $empleados,
-        array $plantillas,
-        object $unidad,
-        int $anio,
-        int $mes
-    ): void {
-        $sheet = $spreadsheet->getActiveSheet();
-        $sheet->setTitle('Llenado Rapido');
+    // =========================================================================
+    // HOJA 1: DETALLE POR DIA
+    // =========================================================================
 
-        $nombreMes = Carbon::create($anio, $mes, 1)->translatedFormat('F Y');
-
-        // Header informativo
-        $sheet->setCellValue('A1', 'CARGA MASIVA DE TURNOS');
-        $sheet->setCellValue('A2', "Unidad: {$unidad->nombre}");
-        $sheet->setCellValue('A3', "Periodo: {$nombreMes}");
-        $sheet->setCellValue('A4', 'Instrucciones: Escriba el CODIGO de plantilla en la columna "TURNO TODO EL MES".');
-        $sheet->setCellValue('A5', 'Use "D" para dia de descanso. Deje vacio para no asignar.');
-
-        // Estilo header
-        $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(14);
-        $sheet->getStyle('A2:A5')->getFont()->setItalic(true);
-
-        // Encabezados de tabla (fila 7)
-        $row = 7;
-        $sheet->setCellValue("A{$row}", 'EMPLEADO');
-        $sheet->setCellValue("B{$row}", 'ID');
-        $sheet->setCellValue("C{$row}", 'TURNO TODO EL MES');
-        $sheet->setCellValue("D{$row}", 'TRABAJA SABADO');
-        $sheet->setCellValue("E{$row}", 'TRABAJA DOMINGO');
-        $sheet->setCellValue("F{$row}", 'TRABAJA FESTIVOS');
-
-        // Estilo encabezados
-        $sheet->getStyle("A{$row}:F{$row}")->applyFromArray([
-            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
-            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '6366F1']],
-            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER],
-        ]);
-
-        // Datos de empleados
-        $codigosValidos = array_merge(
-            array_column($plantillas, 'codigo'),
-            ['D'] // D = descanso
-        );
-        $listaValidacion = '"' . implode(',', $codigosValidos) . '"';
-        $listaSiNo = '"S,N"';
-
-        foreach ($empleados as $i => $emp) {
-            $dataRow = $row + 1 + $i;
-            $sheet->setCellValue("A{$dataRow}", $emp['nombre']);
-            $sheet->setCellValue("B{$dataRow}", $emp['id']);
-            $sheet->setCellValue("C{$dataRow}", ''); // Turno
-            $sheet->setCellValue("D{$dataRow}", 'N'); // Si por defecto No
-            $sheet->setCellValue("E{$dataRow}", 'N'); // Domingo por defecto No
-            $sheet->setCellValue("F{$dataRow}", 'N'); // Festivos por defecto No
-
-            // Validacion dropdown en columna C (codigo plantilla)
-            $validation = $sheet->getCell("C{$dataRow}")->getDataValidation();
-            $validation->setType(DataValidation::TYPE_LIST);
-            $validation->setErrorStyle(DataValidation::STYLE_WARNING);
-            $validation->setAllowBlank(true);
-            $validation->setShowDropDown(true);
-            $validation->setFormula1($listaValidacion);
-            $validation->setErrorTitle('C+�digo invalido');
-            $validation->setError('Use un codigo de la hoja "Codigos Validos"');
-
-            // Validacion S/N para sabado, domingo, festivos
-            foreach (['D', 'E', 'F'] as $col) {
-                $val = $sheet->getCell("{$col}{$dataRow}")->getDataValidation();
-                $val->setType(DataValidation::TYPE_LIST);
-                $val->setErrorStyle(DataValidation::STYLE_STOP);
-                $val->setAllowBlank(false);
-                $val->setShowDropDown(true);
-                $val->setFormula1($listaSiNo);
-            }
-        }
-
-        // Ocultar columna ID (B) ��� es para referencia interna
-        $sheet->getColumnDimension('B')->setVisible(false);
-
-        // Auto-ancho
-        $sheet->getColumnDimension('A')->setAutoSize(true);
-        $sheet->getColumnDimension('C')->setWidth(22);
-        $sheet->getColumnDimension('D')->setWidth(16);
-        $sheet->getColumnDimension('E')->setWidth(18);
-        $sheet->getColumnDimension('F')->setWidth(18);
-
-        // Metadata oculta (fila 1 columna Z) para identificar el archivo al importar
-        $sheet->setCellValue('Z1', $unidad->id);
-        $sheet->setCellValue('Z2', $anio);
-        $sheet->setCellValue('Z3', $mes);
-        $sheet->getColumnDimension('Z')->setVisible(false);
-    }
-
-    /**
-     * Hoja 2: Detalle por dia ��� matriz empleados +� dias del mes.
-     */
     private function crearHojaDetalleDia(
         Spreadsheet $spreadsheet,
         array $empleados,
@@ -160,222 +68,489 @@ class CargaMasivaExportService
         int $mes,
         int $diasEnMes
     ): void {
-        $sheet = $spreadsheet->createSheet();
+        $sheet = $spreadsheet->getActiveSheet();
         $sheet->setTitle('Detalle por Dia');
 
-        $nombreMes = Carbon::create($anio, $mes, 1)->translatedFormat('F Y');
+        $nombreMes = $this->nombreMes($mes) . ' ' . $anio;
+        $lastDataCol = $this->numToCol($diasEnMes + 1); // +1 porque col A=empleado, B=ID oculto
 
-        // Header
-        $sheet->setCellValue('A1', "DETALLE POR DIA ��� {$unidad->nombre} ��� {$nombreMes}");
-        $sheet->setCellValue('A2', 'Escriba el codigo de plantilla en cada dia. "D" = descanso. Vacio = sin turno.');
-        $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(12);
-        $sheet->getStyle('A2')->getFont()->setItalic(true);
+        // ── Fila 1: titulo ───────────────────────────────────────────────────
+        $sheet->mergeCells("A1:{$lastDataCol}1");
+        $sheet->setCellValue('A1', "CUADRO DE TURNOS  |  {$unidad->nombre}  |  {$nombreMes}");
+        $sheet->getStyle('A1')->applyFromArray([
+            'font' => ['bold' => true, 'size' => 13, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => self::AZUL_MARCA]],
+            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+        ]);
+        $sheet->getRowDimension(1)->setRowHeight(26);
 
-        // Encabezados (fila 4)
+        // ── Fila 2: instruccion ───────────────────────────────────────────────
+        $sheet->mergeCells("A2:{$lastDataCol}2");
+        $sheet->setCellValue('A2', 'Escribe el codigo de plantilla en cada dia.  "D" = descanso.  Vacio = sin turno.  Consulta los codigos en la hoja "Catalogo".');
+        $sheet->getStyle('A2')->applyFromArray([
+            'font' => ['italic' => true, 'size' => 9, 'color' => ['rgb' => '374151']],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => self::AZUL_CLARO]],
+            'alignment' => ['horizontal' => Alignment::HORIZONTAL_LEFT, 'vertical' => Alignment::VERTICAL_CENTER, 'indent' => 1],
+        ]);
+        $sheet->getRowDimension(2)->setRowHeight(16);
+
+        // ── Fila 3: cabecera ─────────────────────────────────────────────────
         $headerRow = 4;
         $sheet->setCellValue("A{$headerRow}", 'EMPLEADO');
-        $sheet->setCellValue("B{$headerRow}", 'ID');
+        $sheet->setCellValue("B{$headerRow}", 'ID');   // oculto
 
-        // Columnas de dias: C = dia 1, D = dia 2, etc.
+        $domingosCols = [];
+        $festivos = $this->obtenerFestivosMes($anio, $mes);
+
         for ($d = 1; $d <= $diasEnMes; $d++) {
-            $col = $this->numToCol($d + 1); // C=dia1, D=dia2, ...
+            $col  = $this->numToCol($d + 1);
             $fecha = Carbon::create($anio, $mes, $d);
-            $diaSemana = mb_substr($fecha->translatedFormat('D'), 0, 3);
-            $sheet->setCellValue("{$col}{$headerRow}", "{$d}\n{$diaSemana}");
+            $dow   = (int) $fecha->format('w'); // 0=domingo
+            $diaLetra = self::DIAS_ES[$dow];
 
-            // Color para domingos
-            if ($fecha->isSunday()) {
-                $sheet->getStyle("{$col}{$headerRow}")->applyFromArray([
-                    'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FEE2E2']],
-                ]);
+            $sheet->setCellValue("{$col}{$headerRow}", $d . "\n" . $diaLetra);
+
+            // Estilo base header dia
+            $style = [
+                'font'      => ['bold' => true, 'size' => 8],
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'wrapText' => true, 'vertical' => Alignment::VERTICAL_CENTER],
+                'fill'      => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => self::GRIS_HEADER]],
+                'borders'   => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => self::BORDE]]],
+            ];
+
+            $esFestivo = isset($festivos[$fecha->format('Y-m-d')]);
+            $esDomingo = $dow === 0;
+            $esSabado  = $dow === 6;
+
+            if ($esFestivo || $esDomingo) {
+                $style['font']['color'] = ['rgb' => self::ROJO_TEXTO];
+                $style['fill']['startColor']['rgb'] = self::ROJO_FONDO;
+                $domingosCols[] = $col;
+            } elseif ($esSabado) {
+                $style['fill']['startColor']['rgb'] = self::AMARILLO;
             }
+
+            $sheet->getStyle("{$col}{$headerRow}")->applyFromArray($style);
         }
 
-        // Estilo encabezados
-        $lastCol = $this->numToCol($diasEnMes + 1);
-        $sheet->getStyle("A{$headerRow}:{$lastCol}{$headerRow}")->applyFromArray([
-            'font' => ['bold' => true, 'size' => 9],
-            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'wrapText' => true],
-            'borders' => ['allBorders' => ['borderStyle' => Border::BORDER_THIN]],
+        // Estilo header empleado
+        $sheet->getStyle("A{$headerRow}")->applyFromArray([
+            'font'      => ['bold' => true, 'size' => 9, 'color' => ['rgb' => 'FFFFFF']],
+            'fill'      => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => self::AZUL_MARCA]],
+            'alignment' => ['horizontal' => Alignment::HORIZONTAL_LEFT, 'vertical' => Alignment::VERTICAL_CENTER, 'indent' => 1],
+            'borders'   => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => self::BORDE]]],
         ]);
+        $sheet->getRowDimension($headerRow)->setRowHeight(28);
 
-        // Validacion dropdown
+        // ── Filas de datos ────────────────────────────────────────────────────
         $codigosValidos = array_merge(array_column($plantillas, 'codigo'), ['D']);
         $listaValidacion = '"' . implode(',', $codigosValidos) . '"';
 
-        // Datos empleados
+        // Mapa codigo => color_hex para colorear celdas al entrar codigo
+        $colorPorCodigo = [];
+        foreach ($plantillas as $p) {
+            $hex = ltrim($p['color_hex'] ?? '', '#');
+            if (strlen($hex) === 6) $colorPorCodigo[$p['codigo']] = $hex;
+        }
+
         foreach ($empleados as $i => $emp) {
             $dataRow = $headerRow + 1 + $i;
             $sheet->setCellValue("A{$dataRow}", $emp['nombre']);
             $sheet->setCellValue("B{$dataRow}", $emp['id']);
 
-            // Validacion en cada celda de dia
+            // Estilo fila empleado
+            $bgRow = ($i % 2 === 0) ? 'FFFFFF' : 'F9FAFB';
+            $sheet->getStyle("A{$dataRow}")->applyFromArray([
+                'font'      => ['bold' => false, 'size' => 9],
+                'fill'      => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $bgRow]],
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_LEFT, 'vertical' => Alignment::VERTICAL_CENTER, 'indent' => 1],
+                'borders'   => ['bottom' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => self::BORDE]]],
+            ]);
+            $sheet->getRowDimension($dataRow)->setRowHeight(20);
+
             for ($d = 1; $d <= $diasEnMes; $d++) {
-                $col = $this->numToCol($d + 1);
-                $validation = $sheet->getCell("{$col}{$dataRow}")->getDataValidation();
-                $validation->setType(DataValidation::TYPE_LIST);
-                $validation->setErrorStyle(DataValidation::STYLE_WARNING);
-                $validation->setAllowBlank(true);
-                $validation->setShowDropDown(true);
-                $validation->setFormula1($listaValidacion);
+                $col  = $this->numToCol($d + 1);
+                $fecha = Carbon::create($anio, $mes, $d);
+                $dow   = (int) $fecha->format('w');
+                $esFestivo = isset($festivos[$fecha->format('Y-m-d')]);
+                $esDomingo = $dow === 0;
+
+                // Fondo de celda segun dia
+                if ($esFestivo || $esDomingo) {
+                    $bgCelda = 'FEF2F2';
+                } elseif ($dow === 6) {
+                    $bgCelda = 'FEFCE8';
+                } else {
+                    $bgCelda = $bgRow;
+                }
+
+                $sheet->getStyle("{$col}{$dataRow}")->applyFromArray([
+                    'fill'      => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $bgCelda]],
+                    'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+                    'font'      => ['bold' => true, 'size' => 8],
+                    'borders'   => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => self::BORDE]]],
+                ]);
+
+                // Validacion dropdown
+                $val = $sheet->getCell("{$col}{$dataRow}")->getDataValidation();
+                $val->setType(DataValidation::TYPE_LIST);
+                $val->setErrorStyle(DataValidation::STYLE_WARNING);
+                $val->setAllowBlank(true);
+                $val->setShowDropDown(true);
+                $val->setFormula1($listaValidacion);
+                $val->setShowErrorMessage(true);
+                $val->setErrorTitle('Codigo no valido');
+                $val->setError('Usa un codigo de la hoja "Catalogo". D = descanso. Vacio = sin turno.');
+                $val->setShowInputMessage(true);
+                $val->setPromptTitle('Turno');
+                $val->setPrompt(implode(', ', $codigosValidos));
             }
         }
 
-        // Ocultar columna B (ID)
+        // ── Columna ID oculta ────────────────────────────────────────────────
         $sheet->getColumnDimension('B')->setVisible(false);
-        $sheet->getColumnDimension('A')->setAutoSize(true);
-
-        // Ancho columnas de dias
+        $sheet->getColumnDimension('A')->setWidth(30);
         for ($d = 1; $d <= $diasEnMes; $d++) {
-            $col = $this->numToCol($d + 1);
-            $sheet->getColumnDimension($col)->setWidth(6);
+            $sheet->getColumnDimension($this->numToCol($d + 1))->setWidth(5.5);
         }
 
-        // Metadata oculta
-        $sheet->setCellValue('AK1', $unidad->id);
-        $sheet->setCellValue('AK2', $anio);
-        $sheet->setCellValue('AK3', $mes);
-        $sheet->getColumnDimension('AK')->setVisible(false);
+        // ── Leyenda de colores (debajo de la tabla) ───────────────────────────
+        $leyendaRow = $headerRow + count($empleados) + 2;
+        $sheet->mergeCells("A{$leyendaRow}:C{$leyendaRow}");
+        $sheet->setCellValue("A{$leyendaRow}", 'Leyenda de codigos:');
+        $sheet->getStyle("A{$leyendaRow}")->getFont()->setBold(true)->setSize(9);
+
+        $col = 'A';
+        $leyendaRow++;
+        foreach ($plantillas as $p) {
+            $hex = ltrim($p['color_hex'] ?? '6366f1', '#');
+            if (strlen($hex) !== 6) $hex = '6366f1';
+            $sheet->setCellValue("{$col}{$leyendaRow}", $p['codigo']);
+            $sheet->getStyle("{$col}{$leyendaRow}")->applyFromArray([
+                'font'      => ['bold' => true, 'size' => 9, 'color' => ['rgb' => 'FFFFFF']],
+                'fill'      => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => strtoupper($hex)]],
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER],
+                'borders'   => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => self::BORDE]]],
+            ]);
+            $nextCol = chr(ord($col) + 1);
+            $sheet->mergeCells("{$nextCol}{$leyendaRow}:" . chr(ord($nextCol) + 1) . "{$leyendaRow}");
+            $sheet->setCellValue("{$nextCol}{$leyendaRow}", $p['nombre'] . ' (' . substr($p['hora_inicio'], 0, 5) . '-' . substr($p['hora_fin'], 0, 5) . ')');
+            $sheet->getStyle("{$nextCol}{$leyendaRow}")->getFont()->setSize(8);
+            $col = chr(ord($nextCol) + 2);
+            if (ord($col) > ord('Z')) break;
+        }
+        // Descanso
+        $sheet->setCellValue("{$col}{$leyendaRow}", 'D');
+        $sheet->getStyle("{$col}{$leyendaRow}")->applyFromArray([
+            'font'      => ['bold' => true, 'size' => 9],
+            'fill'      => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'F3F4F6']],
+            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER],
+            'borders'   => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => self::BORDE]]],
+        ]);
+        $nextCol = chr(ord($col) + 1);
+        $sheet->setCellValue("{$nextCol}{$leyendaRow}", 'Descanso');
+        $sheet->getStyle("{$nextCol}{$leyendaRow}")->getFont()->setSize(8);
+
+        // ── Metadata oculta ───────────────────────────────────────────────────
+        $metaCol = $this->numToCol($diasEnMes + 5);
+        $sheet->setCellValue("{$metaCol}1", $unidad->id);
+        $sheet->setCellValue("{$metaCol}2", $anio);
+        $sheet->setCellValue("{$metaCol}3", $mes);
+        $sheet->getColumnDimension($metaCol)->setVisible(false);
+
+        // Freeze pane: fijar columna A y filas 1-4
+        $sheet->freezePane('C5');
     }
 
-    /**
-     * Hoja 3: Codigos validos ��� referencia de plantillas disponibles.
-     */
-    private function crearHojaCodigosValidos(Spreadsheet $spreadsheet, array $plantillas): void
+    // =========================================================================
+    // HOJA 2: LLENADO RAPIDO
+    // =========================================================================
+
+    private function crearHojaLlenadoRapido(
+        Spreadsheet $spreadsheet,
+        array $empleados,
+        array $plantillas,
+        object $unidad,
+        int $anio,
+        int $mes
+    ): void {
+        $sheet = $spreadsheet->createSheet();
+        $sheet->setTitle('Llenado Rapido');
+        $nombreMes = $this->nombreMes($mes) . ' ' . $anio;
+
+        // Titulo
+        $sheet->mergeCells('A1:D1');
+        $sheet->setCellValue('A1', "LLENADO RAPIDO  |  {$unidad->nombre}  |  {$nombreMes}");
+        $sheet->getStyle('A1')->applyFromArray([
+            'font'      => ['bold' => true, 'size' => 12, 'color' => ['rgb' => 'FFFFFF']],
+            'fill'      => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => self::AZUL_MARCA]],
+            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+        ]);
+        $sheet->getRowDimension(1)->setRowHeight(24);
+
+        $sheet->mergeCells('A2:D2');
+        $sheet->setCellValue('A2', 'Asigna el mismo turno a un empleado para todo el mes. Usa los codigos de la hoja "Catalogo". D = descanso.');
+        $sheet->getStyle('A2')->applyFromArray([
+            'font'      => ['italic' => true, 'size' => 9],
+            'fill'      => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => self::AZUL_CLARO]],
+            'alignment' => ['indent' => 1],
+        ]);
+        $sheet->getRowDimension(2)->setRowHeight(15);
+
+        // Cabecera (fila 4)
+        $headerRow = 4;
+        $headers = ['EMPLEADO', 'ID', 'TURNO TODO EL MES', 'OBSERVACION'];
+        foreach ($headers as $hi => $hLabel) {
+            $col = chr(65 + $hi);
+            $sheet->setCellValue("{$col}{$headerRow}", $hLabel);
+        }
+        $sheet->getStyle("A{$headerRow}:D{$headerRow}")->applyFromArray([
+            'font'      => ['bold' => true, 'size' => 9, 'color' => ['rgb' => 'FFFFFF']],
+            'fill'      => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => self::AZUL_MARCA]],
+            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+            'borders'   => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => self::BORDE]]],
+        ]);
+        $sheet->getRowDimension($headerRow)->setRowHeight(22);
+
+        $codigosValidos   = array_merge(array_column($plantillas, 'codigo'), ['D']);
+        $listaValidacion  = '"' . implode(',', $codigosValidos) . '"';
+
+        foreach ($empleados as $i => $emp) {
+            $dataRow = $headerRow + 1 + $i;
+            $bgRow   = ($i % 2 === 0) ? 'FFFFFF' : 'F9FAFB';
+
+            $sheet->setCellValue("A{$dataRow}", $emp['nombre']);
+            $sheet->setCellValue("B{$dataRow}", $emp['id']);
+            $sheet->setCellValue("C{$dataRow}", '');
+            $sheet->setCellValue("D{$dataRow}", '');
+
+            $sheet->getStyle("A{$dataRow}:D{$dataRow}")->applyFromArray([
+                'fill'    => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $bgRow]],
+                'borders' => ['bottom' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => self::BORDE]]],
+                'alignment' => ['vertical' => Alignment::VERTICAL_CENTER],
+            ]);
+            $sheet->getStyle("A{$dataRow}")->getFont()->setSize(9);
+            $sheet->getStyle("C{$dataRow}")->applyFromArray([
+                'font'      => ['bold' => true, 'size' => 10],
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER],
+            ]);
+            $sheet->getRowDimension($dataRow)->setRowHeight(20);
+
+            // Validacion dropdown turno
+            $val = $sheet->getCell("C{$dataRow}")->getDataValidation();
+            $val->setType(DataValidation::TYPE_LIST);
+            $val->setErrorStyle(DataValidation::STYLE_WARNING);
+            $val->setAllowBlank(true);
+            $val->setShowDropDown(true);
+            $val->setFormula1($listaValidacion);
+            $val->setShowInputMessage(true);
+            $val->setPromptTitle('Turno');
+            $val->setPrompt(implode(', ', $codigosValidos));
+        }
+
+        $sheet->getColumnDimension('B')->setVisible(false);
+        $sheet->getColumnDimension('A')->setWidth(32);
+        $sheet->getColumnDimension('C')->setWidth(20);
+        $sheet->getColumnDimension('D')->setWidth(30);
+
+        // Metadata oculta
+        $sheet->setCellValue('Z1', $unidad->id);
+        $sheet->setCellValue('Z2', $anio);
+        $sheet->setCellValue('Z3', $mes);
+        $sheet->getColumnDimension('Z')->setVisible(false);
+    }
+
+    // =========================================================================
+    // HOJA 3: CATALOGO DE CODIGOS
+    // =========================================================================
+
+    private function crearHojaCatalogo(Spreadsheet $spreadsheet, array $plantillas, string $unidadNombre): void
     {
         $sheet = $spreadsheet->createSheet();
-        $sheet->setTitle('Codigos Validos');
+        $sheet->setTitle('Catalogo');
 
-        // Header
-        $sheet->setCellValue('A1', 'CODIGOS DE PLANTILLA DISPONIBLES');
-        $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(12);
-
-        $sheet->setCellValue('A2', 'Use estos codigos en las hojas "Llenado Rapido" o "Detalle por Dia".');
-        $sheet->setCellValue('A3', 'El codigo "D" siempre esta disponible para marcar DESCANSO.');
-        $sheet->getStyle('A2:A3')->getFont()->setItalic(true);
-
-        // Encabezados tabla
-        $row = 5;
-        $sheet->setCellValue("A{$row}", 'CODIGO');
-        $sheet->setCellValue("B{$row}", 'NOMBRE');
-        $sheet->setCellValue("C{$row}", 'HORARIO');
-        $sheet->setCellValue("D{$row}", 'DURACION');
-        $sheet->setCellValue("E{$row}", 'NOCTURNO');
-
-        $sheet->getStyle("A{$row}:E{$row}")->applyFromArray([
-            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
-            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '6366F1']],
+        // Titulo
+        $sheet->mergeCells('A1:F1');
+        $sheet->setCellValue('A1', 'CATALOGO DE CODIGOS DE PLANTILLA');
+        $sheet->getStyle('A1')->applyFromArray([
+            'font'      => ['bold' => true, 'size' => 12, 'color' => ['rgb' => 'FFFFFF']],
+            'fill'      => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => self::AZUL_MARCA]],
+            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
         ]);
+        $sheet->getRowDimension(1)->setRowHeight(24);
 
-        // Descanso siempre disponible
-        $row++;
+        $sheet->mergeCells('A2:F2');
+        $sheet->setCellValue('A2', "Codigos disponibles para: {$unidadNombre}. Usa estos codigos en la hoja de carga.");
+        $sheet->getStyle('A2')->applyFromArray([
+            'font'  => ['italic' => true, 'size' => 9],
+            'fill'  => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => self::AZUL_CLARO]],
+            'alignment' => ['indent' => 1, 'vertical' => Alignment::VERTICAL_CENTER],
+        ]);
+        $sheet->getRowDimension(2)->setRowHeight(15);
+
+        // Cabecera (fila 4)
+        $headerRow = 4;
+        $cols   = ['A' => 'CODIGO', 'B' => 'NOMBRE', 'C' => 'INICIO', 'D' => 'FIN', 'E' => 'HORAS', 'F' => 'TIPO'];
+        foreach ($cols as $c => $label) {
+            $sheet->setCellValue("{$c}{$headerRow}", $label);
+        }
+        $sheet->getStyle("A{$headerRow}:F{$headerRow}")->applyFromArray([
+            'font'      => ['bold' => true, 'size' => 9, 'color' => ['rgb' => 'FFFFFF']],
+            'fill'      => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => self::AZUL_MARCA]],
+            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+            'borders'   => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => self::BORDE]]],
+        ]);
+        $sheet->getRowDimension($headerRow)->setRowHeight(22);
+
+        // Descanso (siempre disponible)
+        $row = $headerRow + 1;
         $sheet->setCellValue("A{$row}", 'D');
         $sheet->setCellValue("B{$row}", 'Descanso');
-        $sheet->setCellValue("C{$row}", '���');
-        $sheet->setCellValue("D{$row}", '���');
-        $sheet->setCellValue("E{$row}", 'No');
-        $sheet->getStyle("A{$row}:E{$row}")->getFont()->setItalic(true);
+        $sheet->setCellValue("C{$row}", '---');
+        $sheet->setCellValue("D{$row}", '---');
+        $sheet->setCellValue("E{$row}", '0h');
+        $sheet->setCellValue("F{$row}", 'Descanso');
+        $sheet->getStyle("A{$row}:F{$row}")->applyFromArray([
+            'font'  => ['italic' => true, 'size' => 9, 'color' => ['rgb' => '6B7280']],
+            'fill'  => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'F3F4F6']],
+            'borders' => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => self::BORDE]]],
+        ]);
+        $sheet->getRowDimension($row)->setRowHeight(18);
 
         // Plantillas
-        foreach ($plantillas as $p) {
+        foreach ($plantillas as $i => $p) {
             $row++;
-            $horario = substr($p['hora_inicio'], 0, 5) . ' - ' . substr($p['hora_fin'], 0, 5);
+            $hex   = ltrim($p['color_hex'] ?? '6366f1', '#');
+            if (strlen($hex) !== 6) $hex = '6366f1';
+            $bgHex = strtoupper($hex);
+
+            // Calcula duracion
+            $duracion = $this->calcularDuracion($p['hora_inicio'], $p['hora_fin']);
             if (!empty($p['hora_inicio_2']) && !empty($p['hora_fin_2'])) {
-                $horario .= ' | ' . substr($p['hora_inicio_2'], 0, 5) . ' - ' . substr($p['hora_fin_2'], 0, 5);
+                $duracion += $this->calcularDuracion($p['hora_inicio_2'], $p['hora_fin_2']);
             }
+            $tipo = ($p['es_nocturno'] ?? false) ? 'Nocturno' : 'Diurno';
+            if (!empty($p['hora_inicio_2'])) $tipo .= ' partido';
 
             $sheet->setCellValue("A{$row}", $p['codigo']);
             $sheet->setCellValue("B{$row}", $p['nombre']);
-            $sheet->setCellValue("C{$row}", $horario);
-            $sheet->setCellValue("D{$row}", ($p['duracion_horas'] ?? '?') . 'h');
-            $sheet->setCellValue("E{$row}", $p['es_nocturno'] ? 'Si' : 'No');
+            $sheet->setCellValue("C{$row}", substr($p['hora_inicio'] ?? '', 0, 5) . (!empty($p['hora_inicio_2']) ? ' / ' . substr($p['hora_inicio_2'], 0, 5) : ''));
+            $sheet->setCellValue("D{$row}", substr($p['hora_fin'] ?? '', 0, 5) . (!empty($p['hora_fin_2']) ? ' / ' . substr($p['hora_fin_2'], 0, 5) : ''));
+            $sheet->setCellValue("E{$row}", $duracion . 'h');
+            $sheet->setCellValue("F{$row}", $tipo);
+
+            // Color del codigo
+            $textColor = $this->colorTextoContraste($bgHex);
+            $sheet->getStyle("A{$row}")->applyFromArray([
+                'font'      => ['bold' => true, 'size' => 11, 'color' => ['rgb' => $textColor]],
+                'fill'      => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $bgHex]],
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+                'borders'   => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => self::BORDE]]],
+            ]);
+            $bgFila = ($i % 2 === 0) ? 'FFFFFF' : 'F9FAFB';
+            $sheet->getStyle("B{$row}:F{$row}")->applyFromArray([
+                'font'    => ['size' => 9],
+                'fill'    => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $bgFila]],
+                'borders' => ['allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => self::BORDE]]],
+                'alignment' => ['vertical' => Alignment::VERTICAL_CENTER],
+            ]);
+            $sheet->getRowDimension($row)->setRowHeight(22);
         }
 
-        // Auto-ancho
-        foreach (['A', 'B', 'C', 'D', 'E'] as $col) {
-            $sheet->getColumnDimension($col)->setAutoSize(true);
-        }
+        // Anchos
+        $sheet->getColumnDimension('A')->setWidth(10);
+        $sheet->getColumnDimension('B')->setWidth(22);
+        $sheet->getColumnDimension('C')->setWidth(14);
+        $sheet->getColumnDimension('D')->setWidth(14);
+        $sheet->getColumnDimension('E')->setWidth(8);
+        $sheet->getColumnDimension('F')->setWidth(16);
     }
 
     // =========================================================================
     // HELPERS
     // =========================================================================
 
-    /**
-     * Obtener empleados de la unidad funcional.
-     * Usa la misma l+�gica que UnidadFuncionalController@empleados:
-     * tabla config_unidades_fun_usuarios JOIN config_person_tercero
-     */
     private function obtenerEmpleados(int $idUnidad): array
     {
-        // Fuente principal: config_unidades_fun_usuarios (misma que el endpoint /empleados)
         try {
-            $empleados = DB::table('config_unidades_fun_usuarios as cfu')
-                ->join('config_person_tercero as t', 't.id', '=', 'cfu.id_user')
+            $rows = DB::table('config_unidades_fun_usuarios as cfu')
+                ->join('config_person_tercero as t', 't.id', '=', 'cfu.id_person')
                 ->where('cfu.id_unidad_funcional', $idUnidad)
-                ->select('cfu.id_user as id', 't.nombre', 't.email')
+                ->select('cfu.id_person as id', 't.nombre')
                 ->orderBy('t.nombre')
                 ->get()
-                ->map(fn($e) => ['id' => $e->id, 'nombre' => $e->nombre, 'email' => $e->email])
+                ->map(fn($e) => ['id' => $e->id, 'nombre' => $e->nombre])
                 ->toArray();
+            if (!empty($rows)) return $rows;
+        } catch (\Exception $e) {}
 
-            if (!empty($empleados)) return $empleados;
-        } catch (\Exception $e) {
-            // Si la tabla no existe, intentar fallback
-        }
-
-        // Fallback 1: config_unidades_fun_tercero (otra posible relaci+�n)
-        try {
-            $empleados = DB::table('config_unidades_fun_tercero as ut')
-                ->join('config_person_tercero as t', 't.id', '=', 'ut.id_tercero')
-                ->where('ut.id_unidad_funcional', $idUnidad)
-                ->where('ut.estado', true)
-                ->select('t.id', 't.nombre', 't.email')
-                ->orderBy('t.nombre')
-                ->get()
-                ->map(fn($e) => ['id' => $e->id, 'nombre' => $e->nombre, 'email' => $e->email])
-                ->toArray();
-
-            if (!empty($empleados)) return $empleados;
-        } catch (\Exception $e) {
-            // Tabla no existe
-        }
-
-        // Fallback 2: empleados que ya tengan asignaciones en cuadros de esta unidad
-        $empleados = DB::table('humtal_ct_asignacion as a')
+        // Fallback: empleados con asignaciones previas
+        return DB::table('humtal_ct_asignacion as a')
             ->join('humtal_ct_cuadro as c', 'c.id', '=', 'a.id_cuadro')
             ->join('config_person_tercero as t', 't.id', '=', 'a.id_empleado')
             ->where('c.id_unidad_funcional', $idUnidad)
-            ->select('t.id', 't.nombre', 't.email')
+            ->select('t.id', 't.nombre')
             ->distinct()
             ->orderBy('t.nombre')
             ->get()
-            ->map(fn($e) => ['id' => $e->id, 'nombre' => $e->nombre, 'email' => $e->email])
+            ->map(fn($e) => ['id' => $e->id, 'nombre' => $e->nombre])
             ->toArray();
-
-        return $empleados;
     }
 
-    /**
-     * Obtener plantillas activas de la empresa (o globales).
-     */
     private function obtenerPlantillas(?int $idEmpresa): array
     {
         $query = CtPlantilla::where('estado', true);
-
         if ($idEmpresa) {
             $query->where(function ($q) use ($idEmpresa) {
-                $q->where('id_empresa', $idEmpresa)
-                  ->orWhereNull('id_empresa');
+                $q->where('id_empresa', $idEmpresa)->orWhereNull('id_empresa');
             });
         }
-
         return $query->orderBy('codigo')->get()->toArray();
     }
 
+    private function obtenerFestivosMes(int $anio, int $mes): array
+    {
+        $inicio = sprintf('%04d-%02d-01', $anio, $mes);
+        $fin    = sprintf('%04d-%02d-%02d', $anio, $mes, Carbon::create($anio, $mes, 1)->daysInMonth);
+        $rows = DB::table('humtal_ct_festivos')
+            ->whereBetween('fecha', [$inicio, $fin])
+            ->pluck('fecha');
+        $map = [];
+        foreach ($rows as $f) $map[$f] = true;
+        return $map;
+    }
+
+    private function calcularDuracion(string $inicio, string $fin): float
+    {
+        [$h1, $m1] = array_map('intval', explode(':', substr($inicio, 0, 5)));
+        [$h2, $m2] = array_map('intval', explode(':', substr($fin,   0, 5)));
+        $mins = ($h2 * 60 + $m2) - ($h1 * 60 + $m1);
+        if ($mins < 0) $mins += 1440;
+        return round($mins / 60, 1);
+    }
+
     /**
-     * Convierte n+�mero de columna (0-indexed) a letra Excel.
+     * Texto blanco o negro segun luminancia del fondo.
+     */
+    private function colorTextoContraste(string $bgHex): string
+    {
+        $r = hexdec(substr($bgHex, 0, 2));
+        $g = hexdec(substr($bgHex, 2, 2));
+        $b = hexdec(substr($bgHex, 4, 2));
+        $lum = (0.299 * $r + 0.587 * $g + 0.114 * $b) / 255;
+        return $lum > 0.55 ? '1F2937' : 'FFFFFF';
+    }
+
+    private function nombreMes(int $mes): string
+    {
+        return ['', 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+                'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'][$mes];
+    }
+
+    /**
+     * Convierte numero de columna (0-indexed) a letra Excel.
      * 0=A, 1=B, 2=C, ..., 25=Z, 26=AA, etc.
+     * Se llama con ($d + 1) donde $d empieza en 1, por lo que dia1 -> numToCol(2) -> C.
      */
     private function numToCol(int $num): string
     {
