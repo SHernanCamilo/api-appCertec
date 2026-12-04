@@ -76,6 +76,12 @@ class ScheduledTask extends Model
     const RECURRENCE_CRON = 'cron';
 
     /**
+     * Una cita de reloj (viernes 16:00) todavía se envía si el worker
+     * llega un poco tarde. Pasada esa gracia, el día ya no es el programado.
+     */
+    const GRACIA_CITA_MINUTOS = 180;
+
+    /**
      * Relación con el usuario que creó la tarea
      */
     public function creator()
@@ -250,6 +256,39 @@ class ScheduledTask extends Model
     }
 
     /**
+     * Se queda con esta cita. Si otro job del mismo aviso ya la tomó,
+     * o la próxima hora ya quedó en el futuro, no envía otra vez.
+     */
+    public function reclamarCorrida(): bool
+    {
+        $tomada = static::query()
+            ->whereKey($this->id)
+            ->where(function ($q) {
+                $q->where('status', '!=', self::STATUS_RUNNING)
+                    ->orWhere('started_at', '<', Carbon::now()->subMinutes(15));
+            })
+            ->where(function ($q) {
+                $q->whereNull('next_run_at')
+                    ->orWhere('next_run_at', '<=', Carbon::now());
+            })
+            ->update([
+                'status' => self::STATUS_RUNNING,
+                'started_at' => Carbon::now(),
+                'attempts' => DB::raw('attempts + 1'),
+                'job_id' => null,
+                'updated_at' => Carbon::now(),
+            ]);
+
+        if ($tomada === 0) {
+            return false;
+        }
+
+        $this->refresh();
+
+        return true;
+    }
+
+    /**
      * Marcar tarea como completada
      */
     public function markAsCompleted($result = null)
@@ -361,6 +400,75 @@ class ScheduledTask extends Model
         if ($this->is_recurring && $this->is_active) {
             $this->calculateNextRun();
         }
+    }
+
+    /**
+     * Diario, semanal, mensual o días sueltos. El intervalo (cada 5 min, cada hora)
+     * no entra: ese sí debe ponerse al día cuando el worker vuelve.
+     */
+    public function esCitaDeReloj(): bool
+    {
+        return in_array($this->recurrence_type, [
+            self::RECURRENCE_DAILY,
+            self::RECURRENCE_WEEKLY,
+            self::RECURRENCE_MONTHLY,
+            self::RECURRENCE_CUSTOM_DAYS,
+        ], true);
+    }
+
+    /**
+     * Hoy es un día programado y la hora ya llegó, dentro de la gracia.
+     * Martes 07:00 no cumple un viernes a las 16:00.
+     */
+    public function dentroDeHorario(?Carbon $ahora = null): bool
+    {
+        if (! $this->esCitaDeReloj()) {
+            return true;
+        }
+
+        $ahora = ($ahora ?? Carbon::now())->copy();
+        $cita = $this->citaDeHoy($ahora);
+        if ($cita === null) {
+            return false;
+        }
+
+        return $ahora->greaterThanOrEqualTo($cita)
+            && $ahora->lessThanOrEqualTo($cita->copy()->addMinutes(self::GRACIA_CITA_MINUTOS));
+    }
+
+    private function citaDeHoy(Carbon $ahora): ?Carbon
+    {
+        $valor = is_array($this->recurrence_value) ? $this->recurrence_value : [];
+        $partes = explode(':', (string) ($valor['time'] ?? '00:00'));
+        $hora = (int) ($partes[0] ?? 0);
+        $minuto = (int) ($partes[1] ?? 0);
+
+        if ($this->recurrence_type === self::RECURRENCE_CUSTOM_DAYS) {
+            $dias = array_map('intval', $valor['days'] ?? []);
+            if (! in_array((int) $ahora->dayOfWeek, $dias, true)) {
+                return null;
+            }
+        }
+
+        if ($this->recurrence_type === self::RECURRENCE_WEEKLY) {
+            $dia = (int) ($valor['day_of_week'] ?? 1);
+            if ((int) $ahora->dayOfWeek !== $dia) {
+                return null;
+            }
+        }
+
+        if ($this->recurrence_type === self::RECURRENCE_MONTHLY) {
+            $dia = $valor['day'] ?? 1;
+            if ($dia === 'last') {
+                if (! $ahora->isSameDay($ahora->copy()->endOfMonth())) {
+                    return null;
+                }
+            } elseif ((int) $ahora->day !== (int) $dia) {
+                return null;
+            }
+        }
+
+        return $ahora->copy()->setTime($hora, $minuto, 0);
     }
 
     /**

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ScheduledTask;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
@@ -58,7 +59,7 @@ class TaskSchedulerService
     /**
      * Despachar el job correspondiente
      */
-    public function dispatchJob(ScheduledTask $task): void
+    public function dispatchJob(ScheduledTask $task, bool $forzar = false): void
     {
         $taskConfig = config("scheduled-tasks.types.{$task->type}");
         $jobClass = $taskConfig['job_class'];
@@ -69,6 +70,7 @@ class TaskSchedulerService
 
         // Crear instancia del job
         $job = new $jobClass($task->id, $task->parameters ?? []);
+        $job->forzar = $forzar;
 
         // Si tiene scheduled_at, programar para ese momento
         if ($task->scheduled_at && $task->scheduled_at->isFuture()) {
@@ -132,8 +134,8 @@ class TaskSchedulerService
             'status' => ScheduledTask::STATUS_PENDING,
         ]);
 
-        // Despachar el job
-        $this->dispatchJob($task);
+        // Un envío manual sí sale aunque no sea el viernes a las 16:00.
+        $this->dispatchJob($task, true);
 
         Log::info("Tarea ejecutada inmediatamente", ['task_id' => $taskId]);
     }
@@ -355,36 +357,79 @@ class TaskSchedulerService
      * Deja la siguiente corrida de una recurrente en la cola scheduled-tasks.
      * Si next_run_at es futuro, el job espera hasta esa hora.
      */
-    public function enqueueNextRecurringRun(ScheduledTask $task): void
+    public function enqueueNextRecurringRun(ScheduledTask $task): bool
     {
         if (!$task->is_recurring || !$task->is_active || !$task->next_run_at) {
+            return false;
+        }
+
+        $task->refresh();
+
+        if ($task->status === ScheduledTask::STATUS_RUNNING || $this->hasQueuedJob($task)) {
+            return false;
+        }
+
+        // En Redis el id del job no cabe en job_id (es numérico, de la tabla jobs).
+        // Sin esta reserva, el cron y el worker vuelven a encolar el mismo aviso.
+        if (! $this->reservarHueco($task)) {
+            return false;
+        }
+
+        try {
+            $taskConfig = config("scheduled-tasks.types.{$task->type}");
+            $jobClass = $taskConfig['job_class'] ?? null;
+
+            if (!$jobClass || !class_exists($jobClass)) {
+                throw new \Exception("Clase de job no encontrada: {$jobClass}");
+            }
+
+            $job = new $jobClass($task->id, $task->parameters ?? []);
+            $delay = $task->next_run_at->isFuture() ? $task->next_run_at : now();
+            $jobId = Queue::later($delay, $job, '', $this->queueNameFor($task));
+
+            if (is_numeric($jobId)) {
+                $task->update(['job_id' => (int) $jobId]);
+            }
+
+            Log::info("Siguiente ejecución recurrente encolada", [
+                'task_id' => $task->id,
+                'job_id' => $jobId,
+                'next_run_at' => $task->next_run_at,
+            ]);
+        } catch (\Throwable $e) {
+            $this->olvidarReserva($task);
+            throw $e;
+        }
+
+        return true;
+    }
+
+    public function reservarHueco(ScheduledTask $task): bool
+    {
+        if (! $task->next_run_at) {
+            return false;
+        }
+
+        $expira = $task->next_run_at->copy()->addHours(6);
+        if ($expira->lte(now())) {
+            $expira = now()->addMinutes(30);
+        }
+
+        return Cache::add($this->claveHueco($task), now()->toIso8601String(), $expira);
+    }
+
+    public function olvidarReserva(ScheduledTask $task): void
+    {
+        if (! $task->next_run_at) {
             return;
         }
 
-        if ($this->hasQueuedJob($task)) {
-            return;
-        }
+        Cache::forget($this->claveHueco($task));
+    }
 
-        $taskConfig = config("scheduled-tasks.types.{$task->type}");
-        $jobClass = $taskConfig['job_class'] ?? null;
-
-        if (!$jobClass || !class_exists($jobClass)) {
-            throw new \Exception("Clase de job no encontrada: {$jobClass}");
-        }
-
-        $job = new $jobClass($task->id, $task->parameters ?? []);
-        $delay = $task->next_run_at->isFuture() ? $task->next_run_at : now();
-        $jobId = Queue::later($delay, $job, '', $this->queueNameFor($task));
-
-        if ($jobId) {
-            $task->update(['job_id' => $jobId]);
-        }
-
-        Log::info("Siguiente ejecución recurrente encolada", [
-            'task_id' => $task->id,
-            'job_id' => $jobId,
-            'next_run_at' => $task->next_run_at,
-        ]);
+    public function claveHueco(ScheduledTask $task): string
+    {
+        return 'scheduled-task-slot:'.$task->id.':'.$task->next_run_at->getTimestamp();
     }
 
     public function queueNameFor(ScheduledTask $task): string
@@ -396,6 +441,8 @@ class TaskSchedulerService
 
     public function dropQueuedJob(ScheduledTask $task): void
     {
+        $this->olvidarReserva($task);
+
         if (!$task->job_id) {
             return;
         }
@@ -490,21 +537,62 @@ class TaskSchedulerService
             ->get();
 
         foreach ($tasks as $task) {
+            if ($this->reprogramarCitaFueraDeHorario($task)) {
+                continue;
+            }
+
             $this->enqueueNextRecurringRun($task);
         }
     }
 
     /**
+     * Una cita de reloj que ya venció (el viernes a las 16:00 atrapado el martes
+     * a las 07:00) no se envía. Se calcula la siguiente y se deja en cola.
+     */
+    public function reprogramarCitaFueraDeHorario(ScheduledTask $task): bool
+    {
+        if (! $task->esCitaDeReloj() || $task->dentroDeHorario()) {
+            return false;
+        }
+
+        $task->refresh();
+        if ($task->next_run_at && $task->next_run_at->isFuture() && $this->hasQueuedJob($task)) {
+            return true;
+        }
+
+        $cita = $task->next_run_at?->format('Y-m-d H:i');
+        $this->dropQueuedJob($task);
+        $task->calculateNextRun();
+        $task->update([
+            'status' => ScheduledTask::STATUS_COMPLETED,
+            'result' => 'Omitida: fuera del día y la hora programados'
+                .($cita ? " (la cita era {$cita})" : '')
+                .'. Se reprogramó la siguiente.',
+        ]);
+        $task->refresh();
+        $this->enqueueNextRecurringRun($task);
+
+        Log::info('Cita de reloj omitida y reprogramada', [
+            'task_id' => $task->id,
+            'cita' => $cita,
+            'next_run_at' => (string) $task->next_run_at,
+        ]);
+
+        return true;
+    }
+
+    /**
      * Ejecutar una tarea recurrente
      */
-    public function executeRecurringTask(ScheduledTask $task): void
+    public function executeRecurringTask(ScheduledTask $task, bool $forzar = false): void
     {
         if (!$task->is_recurring) {
             throw new \Exception("Esta no es una tarea recurrente");
         }
 
-        // Marcar como iniciada
-        $task->markAsStarted();
+        if (! $forzar && $this->reprogramarCitaFueraDeHorario($task)) {
+            return;
+        }
 
         try {
             // Despachar el job
@@ -517,6 +605,7 @@ class TaskSchedulerService
 
             // Crear y despachar el job
             $job = new $jobClass($task->id, $task->parameters ?? []);
+            $job->forzar = $forzar;
             dispatch($job);
 
             Log::info("Tarea recurrente despachada", [

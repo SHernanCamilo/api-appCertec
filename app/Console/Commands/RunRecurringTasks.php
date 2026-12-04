@@ -66,6 +66,17 @@ class RunRecurringTasks extends Command
 
         foreach ($tasks as $task) {
             try {
+                if (! $force && $task->esCitaDeReloj() && ! $task->dentroDeHorario()) {
+                    if ($dryRun) {
+                        $this->line("   [DRY RUN] {$task->name} (ID: {$task->id}) se omitiría: fuera de horario.");
+                        continue;
+                    }
+
+                    $this->taskScheduler->reprogramarCitaFueraDeHorario($task);
+                    $this->line("   ⏭️  {$task->name} (ID: {$task->id}) fuera de horario. Quedó la siguiente cita.");
+                    continue;
+                }
+
                 $nextRun = $task->next_run_at ? $task->next_run_at->format('Y-m-d H:i:s') : 'Ahora';
                 $this->line("⏰ Tarea: {$task->name} (ID: {$task->id}) - Próxima ejecución: {$nextRun}");
 
@@ -95,13 +106,18 @@ class RunRecurringTasks extends Command
                     continue;
                 }
 
-                // Ejecutar la tarea
-                $this->info("   ▶️  Ejecutando...");
-                
-                $this->taskScheduler->executeRecurringTask($task);
-                
-                $executed++;
-                $this->info("   ✅ Ejecutada exitosamente");
+                if ($force) {
+                    $this->info("   ▶️  Ejecutando...");
+                    $this->taskScheduler->executeRecurringTask($task, true);
+                    $executed++;
+                    $this->info("   ✅ Ejecutada exitosamente");
+                } elseif ($this->taskScheduler->enqueueNextRecurringRun($task)) {
+                    $this->info("   ▶️  Encolada. El worker la envía una sola vez.");
+                    $executed++;
+                } else {
+                    $this->line("   ⏭️  Ya hay un envío reservado para esta cita");
+                    continue;
+                }
 
                 Log::channel('glpi_sync')->info("Tarea recurrente ejecutada", [
                     'task_id' => $task->id,

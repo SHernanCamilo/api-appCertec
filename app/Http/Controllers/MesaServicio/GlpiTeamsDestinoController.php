@@ -269,7 +269,8 @@ class GlpiTeamsDestinoController extends Controller
             'intervalo_minutos' => ['required', 'integer', 'in:5,15,30,60'],
             'programacion' => ['required', 'in:intervalo,hora,dias'],
             'hora' => ['nullable', 'date_format:H:i', 'required_if:programacion,hora', 'required_if:programacion,dias'],
-            'dias' => ['nullable', 'array', 'max:7', 'required_if:programacion,dias', 'min:1'],
+            // min:1 solo aplica a días sueltos. "Todos los días a una hora" manda dias: [].
+            'dias' => ['exclude_unless:programacion,dias', 'required', 'array', 'min:1', 'max:7'],
             'dias.*' => ['integer', 'between:0,6'],
             'omitir_si_vacio' => ['sometimes', 'boolean'],
             'webhook_url' => ['nullable', 'string', 'max:2000'],

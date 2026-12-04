@@ -27,6 +27,12 @@ abstract class BaseScheduledJob implements ShouldQueue
     public $parameters;
 
     /**
+     * Envío manual o --force. La cola automática no lo prende:
+     * una cita vencida no sale fuera de su día y hora.
+     */
+    public $forzar = false;
+
+    /**
      * Número de intentos
      */
     public $tries = 3;
@@ -39,10 +45,11 @@ abstract class BaseScheduledJob implements ShouldQueue
     /**
      * Create a new job instance.
      */
-    public function __construct($scheduledTaskId, array $parameters = [])
+    public function __construct($scheduledTaskId, array $parameters = [], bool $forzar = false)
     {
         $this->scheduledTaskId = $scheduledTaskId;
         $this->parameters = $parameters;
+        $this->forzar = $forzar;
         $this->onQueue('scheduled-tasks');
     }
 
@@ -64,11 +71,24 @@ abstract class BaseScheduledJob implements ShouldQueue
             return;
         }
 
-        $task->update(['job_id' => null]);
+        if (! $this->forzar && app(TaskSchedulerService::class)->reprogramarCitaFueraDeHorario($task)) {
+            Log::info("Scheduled task {$task->id} omitida: fuera del día y la hora programados");
+
+            return;
+        }
+
+        if (! $this->forzar && ! $task->reclamarCorrida()) {
+            Log::info("Scheduled task {$task->id} omitida: esta cita ya tiene un envío");
+
+            return;
+        }
+
+        if ($this->forzar) {
+            $task->update(['job_id' => null]);
+            $task->markAsStarted();
+        }
 
         try {
-            // Marcar como iniciada
-            $task->markAsStarted();
 
             Log::info("Starting scheduled task: {$task->name} (ID: {$task->id})");
 
