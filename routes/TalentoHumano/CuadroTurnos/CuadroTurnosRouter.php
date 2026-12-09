@@ -228,6 +228,5 @@ Route::middleware(['auth:api'])->group(function () {
     // (las rutas públicas /responder/{token} están fuera del grupo auth:api)
     // =========================================================================
     Route::get('cambios-solicitudes', [CambioSolicitudController::class, 'index']);
-    Route::post('cambios-solicitudes', [CambioSolicitudController::class, 'store']);
     Route::delete('cambios-solicitudes/{id}', [CambioSolicitudController::class, 'cancel']);
 });

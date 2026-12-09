@@ -35,6 +35,85 @@ class CambioTurnoService
      */
     public function registrar(array $datos): array
     {
+        [
+            'tipo' => $tipo, 'origenId' => $origenId, 'destinoId' => $destinoId, 'fecha' => $fecha,
+            'motivo' => $motivo, 'cuadro' => $cuadro, 'idUnidad' => $idUnidad,
+            'filaOrigen' => $filaOrigen, 'filaDestino' => $filaDestino,
+            'nuevoOrigen' => $nuevoOrigen, 'nuevoDestino' => $nuevoDestino, 'avisos' => $avisos,
+        ] = $this->preparar($datos);
+        $antesOrigen  = $filaOrigen ? $this->instantanea($filaOrigen) : null;
+        $antesDestino = $filaDestino ? $this->instantanea($filaDestino) : null;
+
+        $lote = CuadroAuditoriaService::iniciarLote();
+
+        try {
+            $cambio = DB::transaction(function () use ($cuadro, $idUnidad, $tipo, $fecha, $origenId, $destinoId, $motivo, $nuevoOrigen, $nuevoDestino, $filaOrigen, $filaDestino, $antesOrigen, $antesDestino, $lote) {
+                $this->aplicar($filaOrigen, $cuadro->id, $origenId, $fecha, $nuevoOrigen);
+                $filaDestinoFinal = $this->aplicar($filaDestino, $cuadro->id, $destinoId, $fecha, $nuevoDestino);
+
+                $cambio = CtCambioTurno::create([
+                    'id_cuadro'             => $cuadro->id,
+                    'id_unidad_funcional'   => $idUnidad,
+                    'tipo'                  => $tipo,
+                    'fecha'                 => $fecha,
+                    'id_person_origen'      => $origenId,
+                    'id_person_destino'     => $destinoId,
+                    'turno_origen_antes'    => $antesOrigen,
+                    'turno_origen_despues'  => $this->instantanea($filaOrigen->fresh()),
+                    'turno_destino_antes'   => $antesDestino,
+                    'turno_destino_despues' => $this->instantanea($filaDestinoFinal->fresh()),
+                    'motivo'                => $motivo,
+                    'estado'                => 'aplicado',
+                    'lote'                  => $lote,
+                    'id_user'               => auth()->id(),
+                ]);
+
+                CuadroAuditoriaService::registrar('cambio_turno', $tipo, [
+                    'id_cuadro'           => $cuadro->id,
+                    'id_unidad_funcional' => $idUnidad,
+                    'id_person'           => $origenId,
+                    'id_entidad'          => $cambio->id,
+                    'fecha_dato'          => $fecha,
+                    'datos_antes'         => ['origen' => $antesOrigen, 'destino' => $antesDestino],
+                    'datos_despues'       => [
+                        'origen'  => $cambio->turno_origen_despues,
+                        'destino' => $cambio->turno_destino_despues,
+                        'id_person_destino' => $destinoId,
+                        'motivo'  => $motivo,
+                    ],
+                ]);
+
+                return $cambio;
+            });
+        } finally {
+            CuadroAuditoriaService::finalizarLote();
+        }
+
+        return ['cambio' => $cambio, 'advertencias' => $avisos];
+    }
+
+    /**
+     * Comprueba que el cambio es posible sin modificar el cuadro (cuadro abierto, pertenencia,
+     * turnos asignados y limites de jornada). Sirve para no pedir confirmacion por correo de un
+     * cambio que luego no se podria aplicar.
+     *
+     * @param array{tipo:string, id_cuadro:int, fecha:string, id_person_origen:int, id_person_destino:int, motivo:string} $datos
+     * @return string[] advertencias de jornada (no bloquean)
+     * @throws \DomainException si el cambio no es posible
+     */
+    public function validarSinAplicar(array $datos): array
+    {
+        return $this->preparar($datos)['avisos'];
+    }
+
+    /**
+     * Fase de validacion compartida por registrar() y validarSinAplicar().
+     *
+     * @return array<string, mixed>
+     * @throws \DomainException
+     */
+    private function preparar(array $datos): array
+    {
         $tipo      = $datos['tipo'];
         $origenId  = (int) $datos['id_person_origen'];
         $destinoId = (int) $datos['id_person_destino'];
@@ -93,57 +172,14 @@ class CambioTurnoService
             }
         }
 
-        $antesOrigen  = $filaOrigen ? $this->instantanea($filaOrigen) : null;
-        $antesDestino = $filaDestino ? $this->instantanea($filaDestino) : null;
 
-        $lote = CuadroAuditoriaService::iniciarLote();
-
-        try {
-            $cambio = DB::transaction(function () use ($cuadro, $idUnidad, $tipo, $fecha, $origenId, $destinoId, $motivo, $nuevoOrigen, $nuevoDestino, $filaOrigen, $filaDestino, $antesOrigen, $antesDestino, $lote) {
-                $this->aplicar($filaOrigen, $cuadro->id, $origenId, $fecha, $nuevoOrigen);
-                $filaDestinoFinal = $this->aplicar($filaDestino, $cuadro->id, $destinoId, $fecha, $nuevoDestino);
-
-                $cambio = CtCambioTurno::create([
-                    'id_cuadro'             => $cuadro->id,
-                    'id_unidad_funcional'   => $idUnidad,
-                    'tipo'                  => $tipo,
-                    'fecha'                 => $fecha,
-                    'id_person_origen'      => $origenId,
-                    'id_person_destino'     => $destinoId,
-                    'turno_origen_antes'    => $antesOrigen,
-                    'turno_origen_despues'  => $this->instantanea($filaOrigen->fresh()),
-                    'turno_destino_antes'   => $antesDestino,
-                    'turno_destino_despues' => $this->instantanea($filaDestinoFinal->fresh()),
-                    'motivo'                => $motivo,
-                    'estado'                => 'aplicado',
-                    'lote'                  => $lote,
-                    'id_user'               => auth()->id(),
-                ]);
-
-                CuadroAuditoriaService::registrar('cambio_turno', $tipo, [
-                    'id_cuadro'           => $cuadro->id,
-                    'id_unidad_funcional' => $idUnidad,
-                    'id_person'           => $origenId,
-                    'id_entidad'          => $cambio->id,
-                    'fecha_dato'          => $fecha,
-                    'datos_antes'         => ['origen' => $antesOrigen, 'destino' => $antesDestino],
-                    'datos_despues'       => [
-                        'origen'  => $cambio->turno_origen_despues,
-                        'destino' => $cambio->turno_destino_despues,
-                        'id_person_destino' => $destinoId,
-                        'motivo'  => $motivo,
-                    ],
-                ]);
-
-                return $cambio;
-            });
-        } finally {
-            CuadroAuditoriaService::finalizarLote();
-        }
-
-        return ['cambio' => $cambio, 'advertencias' => $avisos];
+        return [
+            'tipo' => $tipo, 'origenId' => $origenId, 'destinoId' => $destinoId, 'fecha' => $fecha,
+            'motivo' => $motivo, 'cuadro' => $cuadro, 'idUnidad' => $idUnidad,
+            'filaOrigen' => $filaOrigen, 'filaDestino' => $filaDestino,
+            'nuevoOrigen' => $nuevoOrigen, 'nuevoDestino' => $nuevoDestino, 'avisos' => $avisos,
+        ];
     }
-
     // ------------------------------------------------------------------
 
     private function validarCuadro(CtCuadro $cuadro, ?int $idUnidad, string $fecha): void
