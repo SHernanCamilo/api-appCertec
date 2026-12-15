@@ -78,7 +78,7 @@ final readonly class CrearFichaDTO
      * @param  mixed  $info
      * @return array<string, string>
      */
-    private static function normalizarInfoProfesionales(mixed $info): array
+    public static function normalizarInfoProfesionales(mixed $info): array
     {
         if (! is_array($info)) {
             return [];

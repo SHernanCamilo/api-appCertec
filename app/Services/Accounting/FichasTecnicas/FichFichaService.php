@@ -76,12 +76,14 @@ final class FichFichaService
             if ($existente !== null) {
                 // Si teníamos un placeholder ("PROF-xxx") y ahora conocemos el
                 // nombre real, lo actualizamos; nunca lo sobreescribimos con vacío.
-                if ($nombreReal !== null) {
+                // Tambien se corrige si el nombre guardado es solo el documento.
+                if ($nombreReal !== null && $nombreReal !== $codigo) {
                     DB::table('fich_profesionales')
                         ->where('id', $existente)
                         ->where(function ($q) use ($codigo): void {
                             $q->whereNull('nombre')
                               ->orWhere('nombre', '')
+                              ->orWhere('nombre', $codigo)
                               ->orWhere('nombre', "PROF-{$codigo}");
                         })
                         ->update(['nombre' => $nombreReal, 'updated_at' => $ahora]);
@@ -388,7 +390,10 @@ final class FichFichaService
         $fechaFin = (string) ($data['fecha_fin'] ?? $ficha->fecha_fin->toDateString());
 
         $profesionales = isset($data['profesionales'])
-            ? $this->resolverIdsProfesionales(array_map('strval', (array) $data['profesionales']))
+            ? $this->resolverIdsProfesionales(
+                array_map('strval', (array) $data['profesionales']),
+                CrearFichaDTO::normalizarInfoProfesionales($data['profesionales_info'] ?? [])
+            )
             : $ficha->profesionales()->pluck('fich_profesionales.id')->map('intval')->all();
 
         // Se excluye la propia ficha: el legacy no lo hacía y bloqueaba su propia edición.
@@ -407,6 +412,8 @@ final class FichFichaService
                 'id_agremiacion',
                 'id_objeto_contrato',
                 'id_especialidad',
+                'id_forma_pago',
+                'tipo_alcance',
                 'vlr_contrato',
                 'fecha_ini',
                 'fecha_fin',
@@ -420,6 +427,21 @@ final class FichFichaService
 
             if (isset($data['profesionales'])) {
                 $ficha->profesionales()->sync($profesionales);
+            }
+
+            // Alcance: sincroniza sucursales/sedes segun el tipo elegido.
+            if (isset($data['tipo_alcance'])) {
+                match ($data['tipo_alcance']) {
+                    'sucursal' => $ficha->sucursales()->sync(array_map('intval', (array) ($data['sucursales'] ?? []))),
+                    'sede'     => $ficha->sedes()->sync(array_map('intval', (array) ($data['sedes'] ?? []))),
+                    default    => null,
+                };
+                if ($data['tipo_alcance'] !== 'sucursal') {
+                    $ficha->sucursales()->detach();
+                }
+                if ($data['tipo_alcance'] !== 'sede') {
+                    $ficha->sedes()->detach();
+                }
             }
 
             return $ficha->refresh();

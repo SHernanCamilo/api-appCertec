@@ -31,7 +31,16 @@ class UpdateFichaRequest extends FormRequest
             'id_sucursal'        => ['nullable', 'integer', 'exists:config_ubi_sucursales,id'],
             'sucursal_legacy'    => ['nullable', 'string', 'max:100'],
             'profesionales'      => ['sometimes', 'array', 'min:1'],
-            'profesionales.*'    => ['integer', 'exists:fich_profesionales,id'],
+            // Códigos de documento (Fabric), igual que al crear.
+            'profesionales.*'    => ['string', 'max:30'],
+            'profesionales_info'   => ['nullable', 'array'],
+            'profesionales_info.*' => ['nullable', 'string', 'max:255'],
+            'id_forma_pago'      => ['nullable', 'integer', 'exists:fich_formas_pago,id'],
+            'tipo_alcance'       => ['nullable', 'string', 'in:nacional,sucursal,sede'],
+            'sucursales'         => ['nullable', 'array'],
+            'sucursales.*'       => ['integer', 'exists:config_ubi_sucursales,id'],
+            'sedes'              => ['nullable', 'array'],
+            'sedes.*'            => ['integer', 'exists:config_ubi_sede,id'],
             'obs_os'             => ['nullable', 'string', 'max:500'],
             'novedad'            => ['nullable', 'string', 'max:500'],
         ];

@@ -720,6 +720,73 @@ final class FichFlujoFichaTest extends TestCase
         Carbon::setTestNow();
     }
 
+    // ── Regresion borrador 572: guardado/edicion ─────────────────────────
+
+    /** La validacion del lote de servicios NO debe descartar las descripciones. */
+    public function testLaRequestDeDetalleConservaLasDescripciones(): void
+    {
+        $req = \App\Http\Requests\FichasTecnicas\StoreDetalleRequest::create('/x', 'POST', ['items' => [[
+            'tipo_liquidacion'     => 'CUPS',
+            'cups'                 => '922810',
+            'cups_descripcion'     => 'DESCRIPCION DE PRUEBA',
+            'grupo'                => '92',
+            'grupo_descripcion'    => 'GRUPO PRUEBA',
+            'subgrupo'             => '922',
+            'subgrupo_descripcion' => 'SUBGRUPO PRUEBA',
+            'forma_pago'           => 'ISS 2001',
+            'variacion'            => '28',
+            'valor'                => 0,
+        ]]]);
+        // Se validan las reglas reales de la request (sin pasar por authorize()).
+        $validados = \Illuminate\Support\Facades\Validator::make($req->all(), $req->rules())->validated();
+
+        $item = $validados['items'][0];
+        $this->assertSame('DESCRIPCION DE PRUEBA', $item['cups_descripcion']);
+        $this->assertSame('GRUPO PRUEBA', $item['grupo_descripcion']);
+        $this->assertSame('SUBGRUPO PRUEBA', $item['subgrupo_descripcion']);
+    }
+
+    /** Editar un borrador con codigos de documento guarda nombre real, forma de pago y alcance. */
+    public function testActualizarConCodigosGuardaNombresFormaPagoYAlcance(): void
+    {
+        $ficha = $this->crearFicha([$this->nuevoProfesional()], '2035-01-01', '2035-12-31');
+
+        $doc = 'QJ'.random_int(100, 999);
+        // Profesional previo guardado con el documento como nombre (bug del borrador 572).
+        DB::table('fich_profesionales')->insert([
+            'documento' => $doc, 'nombre' => $doc, 'estado' => true,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $idFormaPago = (int) DB::table('fich_formas_pago')->value('id');
+        $idSucursal  = (int) DB::table('config_ubi_sucursales')->value('id');
+
+        $this->fichas->actualizar($ficha->id, [
+            'profesionales'      => [$doc],
+            'profesionales_info' => [$doc => 'JUAN CARLOS SIERRA RODRIGUEZ'],
+            'id_forma_pago'      => $idFormaPago ?: null,
+            'tipo_alcance'       => 'sucursal',
+            'sucursales'         => [$idSucursal],
+        ], $this->userId);
+
+        $ficha->refresh();
+        $this->assertSame(
+            'JUAN CARLOS SIERRA RODRIGUEZ',
+            DB::table('fich_profesionales')->where('documento', $doc)->value('nombre')
+        );
+        $this->assertSame('sucursal', $ficha->tipo_alcance);
+        $this->assertSame([$idSucursal], $ficha->sucursales()->pluck('config_ubi_sucursales.id')->map('intval')->all());
+    }
+
+    public function testLaRequestDeActualizarAceptaCodigosDeProfesional(): void
+    {
+        $reglas = (new \App\Http\Requests\FichasTecnicas\UpdateFichaRequest())->rules();
+
+        $v = \Illuminate\Support\Facades\Validator::make(
+            ['profesionales' => ['QJ6', '10307529'], 'profesionales_info' => ['QJ6' => 'NOMBRE']],
+            ['profesionales' => $reglas['profesionales'], 'profesionales.*' => $reglas['profesionales.*']]
+        );
+        $this->assertFalse($v->fails(), 'Los codigos de documento (string) deben ser validos al editar.');
+    }
     // ── PDF ──────────────────────────────────────────────────────────────
 
     /**

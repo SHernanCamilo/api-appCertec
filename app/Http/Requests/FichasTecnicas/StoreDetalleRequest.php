@@ -41,6 +41,10 @@ class StoreDetalleRequest extends FormRequest
             'valor'            => ['required', 'numeric', 'min:0'],
             'id_obs_item'      => ['nullable', 'integer', 'exists:fich_obs_items,id'],
             'novedad'          => ['nullable', 'string', 'max:100'],
+            // Descripciones capturadas del catálogo (Fabric) para el PDF.
+            'cups_descripcion'     => ['nullable', 'string', 'max:500'],
+            'grupo_descripcion'    => ['nullable', 'string', 'max:300'],
+            'subgrupo_descripcion' => ['nullable', 'string', 'max:300'],
         ];
 
         if ($this->esLote()) {

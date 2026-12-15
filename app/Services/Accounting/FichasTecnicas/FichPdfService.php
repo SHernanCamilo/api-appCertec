@@ -6,6 +6,7 @@ namespace App\Services\Accounting\FichasTecnicas;
 
 use App\Models\Accounting\FichasTecnicas\FichFicha;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
@@ -20,8 +21,10 @@ use Throwable;
  */
 final class FichPdfService
 {
-    public function __construct(private readonly FichFichaService $fichas)
-    {
+    public function __construct(
+        private readonly FichFichaService $fichas,
+        private readonly FichFabricService $fabric,
+    ) {
     }
 
     /** Devuelve el PDF como cadena binaria. */
@@ -34,6 +37,45 @@ final class FichPdfService
             ->output();
     }
 
+    /**
+     * Completa la descripcion del CUPS cuando el detalle no la trae (fichas
+     * guardadas antes de persistirla o con fich_cups vacio). Consulta Fabric
+     * una sola vez por codigo (cache 24 h) y nunca interrumpe el PDF.
+     *
+     * @param  \Illuminate\Support\Collection<int, object>  $detalles
+     * @return \Illuminate\Support\Collection<int, object>
+     */
+    private function completarDescripcionesCups(\Illuminate\Support\Collection $detalles): \Illuminate\Support\Collection
+    {
+        $user = auth('api')->user();
+
+        return $detalles->map(function (object $d) use ($user): object {
+            $codigo = trim((string) ($d->cups ?? ''));
+            if ($codigo === '' || trim((string) ($d->cups_descripcion ?? '')) !== '' || $user === null) {
+                return $d;
+            }
+
+            try {
+                $desc = Cache::remember("fich_pdf:cups:{$codigo}", 86400, function () use ($user, $codigo): ?string {
+                    $res = $this->fabric->buscarCups($user, $codigo, 10);
+                    foreach (($res['data'] ?? []) as $fila) {
+                        if (trim((string) ($fila['subcategoria'] ?? '')) === $codigo) {
+                            return trim((string) ($fila['desc_subcat'] ?? '')) ?: null;
+                        }
+                    }
+
+                    return null;
+                });
+                if ($desc !== null) {
+                    $d->cups_descripcion = $desc;
+                }
+            } catch (Throwable) {
+                // Sin descripcion: el PDF muestra solo el codigo.
+            }
+
+            return $d;
+        });
+    }
     /** HTML de la ficha, útil para previsualizar sin generar el binario. */
     public function generarHtml(int $idFicha): string
     {
@@ -57,7 +99,7 @@ final class FichPdfService
     private function datos(int $idFicha): array
     {
         $ficha    = $this->fichas->obtener($idFicha);
-        $detalles = $this->fichas->detallesEnriquecidos($idFicha);
+        $detalles = $this->completarDescripcionesCups($this->fichas->detallesEnriquecidos($idFicha));
 
         return [
             'ficha'         => $ficha,
