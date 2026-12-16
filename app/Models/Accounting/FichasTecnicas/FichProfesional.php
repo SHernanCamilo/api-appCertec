@@ -25,6 +25,7 @@ class FichProfesional extends Model
 
     protected $fillable = [
         'documento',
+        'identificacion',
         'nombre',
         'tarjeta_profesional',
         'correo',

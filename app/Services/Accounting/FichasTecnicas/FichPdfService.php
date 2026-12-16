@@ -24,6 +24,7 @@ final class FichPdfService
     public function __construct(
         private readonly FichFichaService $fichas,
         private readonly FichFabricService $fabric,
+        private readonly FichProfesionalFabricSyncService $profesionales,
     ) {
     }
 
@@ -98,6 +99,11 @@ final class FichPdfService
      */
     private function datos(int $idFicha): array
     {
+        // Corrige nombre/cedula/tarjeta guardados solo con el codigo de Fabric.
+        $this->profesionales->completar(
+            \Illuminate\Support\Facades\DB::table('fich_ficha_profesional')->where('id_ficha', $idFicha)->pluck('id_profesional')
+        );
+
         $ficha    = $this->fichas->obtener($idFicha);
         $detalles = $this->completarDescripcionesCups($this->fichas->detallesEnriquecidos($idFicha));
 

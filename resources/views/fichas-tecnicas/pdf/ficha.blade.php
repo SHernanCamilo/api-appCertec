@@ -7,7 +7,7 @@
         columna "estire" la tabla (problema típico de DomPDF con texto largo).
       · word-wrap/-break     → parte descripciones CUPS largas dentro de la celda.
       · thead como table-header-group → repite encabezados al saltar de página.
-      · Fuente DejaVu Sans   → única con soporte Unicode completo (tildes/Ñ).
+      · Fuente Arimo        → misma métrica que Arial, embebida, con tildes/Ñ.
 --}}
 <!DOCTYPE html>
 <html lang="es">
@@ -15,14 +15,22 @@
     <meta charset="UTF-8">
     <title>Ficha Técnica No. {{ $ficha->consecutivo ?? 'Borrador '.$ficha->id }}</title>
     <style>
+        /* Arimo: metricas identicas a Arial (la tipografia del formato en
+           produccion), licencia Apache 2.0 y soporte de tildes/Ñ. Se embebe
+           para que el PDF se vea igual en cualquier servidor. */
+        @font-face { font-family: 'Arimo'; font-style: normal; font-weight: normal; src: url("{{ resource_path('fonts/arimo/Arimo-Regular.ttf') }}") format('truetype'); }
+        @font-face { font-family: 'Arimo'; font-style: normal; font-weight: bold;   src: url("{{ resource_path('fonts/arimo/Arimo-Bold.ttf') }}") format('truetype'); }
+        @font-face { font-family: 'Arimo'; font-style: italic; font-weight: normal; src: url("{{ resource_path('fonts/arimo/Arimo-Italic.ttf') }}") format('truetype'); }
+        @font-face { font-family: 'Arimo'; font-style: italic; font-weight: bold;   src: url("{{ resource_path('fonts/arimo/Arimo-BoldItalic.ttf') }}") format('truetype'); }
+
         @page { margin: 20px 20px 34px 20px; }
         * { box-sizing: border-box; }
 
         /* Réplica del legacy: Arial, tablas 8px, títulos gris claro centrados.
-           DejaVu Sans se mantiene como fuente base por su soporte Unicode
-           (tildes/Ñ) que Arial no garantiza en DomPDF. */
+           Arimo (equivalente libre de Arial) es la fuente base; DejaVu Sans
+           queda como respaldo para caracteres poco comunes. */
         body {
-            font-family: 'DejaVu Sans', Arial, sans-serif;
+            font-family: 'Arimo', 'DejaVu Sans', sans-serif;
             font-size: 8px;
             color: #000;
             margin: 0;
@@ -257,7 +265,7 @@
         @forelse ($ficha->profesionales as $prof)
             <tr>
                 <td class="left">{{ $prof->nombre }}</td>
-                <td class="cen">{{ $prof->documento }}</td>
+                <td class="cen">{{ $prof->identificacion ?: $prof->documento }}</td>
                 <td class="cen">{{ $prof->tarjeta_profesional ?: '-' }}</td>
             </tr>
         @empty
@@ -426,7 +434,7 @@
 
 <script type="text/php">
     if (isset($pdf)) {
-        $font = $fontMetrics->get_font("DejaVu Sans", "normal");
+        $font = $fontMetrics->get_font("Arimo", "normal") ?: $fontMetrics->get_font("DejaVu Sans", "normal");
         $texto = "Pág " . $PAGE_NUM . " de " . $PAGE_COUNT;
         $ancho = $fontMetrics->getTextWidth($texto, $font, 7);
         $pdf->text(($pdf->get_width() - $ancho) / 2, $pdf->get_height() - 24, $texto, $font, 7, [0.35, 0.35, 0.35]);

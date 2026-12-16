@@ -23,6 +23,7 @@ class FichFichaController extends BaseFichasController
 {
     public function __construct(
         private readonly FichFichaService $fichas,
+        private readonly \App\Services\Accounting\FichasTecnicas\FichProfesionalFabricSyncService $profesionalesSync,
         private readonly FichConflictoService $conflictos,
         private readonly FichAuditoriaService $auditoria,
     ) {
@@ -66,6 +67,7 @@ class FichFichaController extends BaseFichasController
             );
 
             $ficha = $this->fichas->crear($dto);
+            $this->profesionalesSync->completar($ficha->profesionales()->pluck('fich_profesionales.id'));
 
             // Las alertas RN-01 acompañan la respuesta: no bloquean, informan.
             return [
@@ -79,6 +81,7 @@ class FichFichaController extends BaseFichasController
     {
         return $this->ejecutar(function () use ($request, $id) {
             $ficha = $this->fichas->actualizar($id, $request->validated(), $this->usuarioId());
+            $this->profesionalesSync->completar($ficha->profesionales()->pluck('fich_profesionales.id'));
 
             return [
                 'ficha'   => $ficha,
@@ -183,9 +186,10 @@ class FichFichaController extends BaseFichasController
                 array_map('strval', $datos['profesionales']),
                 $this->usuarioId()
             );
+            $this->profesionalesSync->completar($ficha->profesionales()->pluck('fich_profesionales.id'));
 
             return [
-                'ficha'   => $ficha,
+                'ficha'   => $ficha->refresh(),
                 'alertas' => $this->fichas->alertasPendientes(),
             ];
         }, 'Error al actualizar los profesionales de la ficha');

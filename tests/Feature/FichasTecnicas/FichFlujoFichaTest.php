@@ -787,6 +787,67 @@ final class FichFlujoFichaTest extends TestCase
         );
         $this->assertFalse($v->fails(), 'Los codigos de documento (string) deben ser validos al editar.');
     }
+    // ── Profesionales: nombre/cedula reales desde Fabric ─────────────────
+
+    /** Fila guardada solo con el codigo de Fabric (caso "QJ6 / QJ6" del borrador 572). */
+    private function profesionalSoloConCodigo(): array
+    {
+        $codigo = 'QJ'.random_int(1000, 9999);
+        $id = (int) DB::table('fich_profesionales')->insertGetId([
+            'documento' => $codigo, 'nombre' => $codigo, 'estado' => true,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        // profesionalPorCodigo() responde desde esta cache sin consultar Fabric.
+        \Illuminate\Support\Facades\Cache::put("fich_fabric:prof:{$codigo}", [
+            'codigo' => $codigo, 'nombre' => 'JUAN CARLOS SIERRA RODRIGUEZ',
+            'identificacion' => '85455081', 'tarjeta_profesional' => 'TP-12345',
+        ], 600);
+
+        return [$id, $codigo];
+    }
+
+    public function testElSyncCompletaNombreCedulaYTarjetaDesdeFabric(): void
+    {
+        [$id] = $this->profesionalSoloConCodigo();
+
+        $n = app(\App\Services\Accounting\FichasTecnicas\FichProfesionalFabricSyncService::class)
+            ->completar([$id], \App\Models\User::query()->find($this->userId));
+
+        $fila = DB::table('fich_profesionales')->where('id', $id)->first();
+        $this->assertSame(1, $n);
+        $this->assertSame('JUAN CARLOS SIERRA RODRIGUEZ', $fila->nombre);
+        $this->assertSame('85455081', $fila->identificacion);
+        $this->assertSame('TP-12345', $fila->tarjeta_profesional);
+    }
+
+    public function testElSyncNoPisaUnNombreReal(): void
+    {
+        [$id] = $this->profesionalSoloConCodigo();
+        DB::table('fich_profesionales')->where('id', $id)->update(['nombre' => 'NOMBRE YA CORREGIDO']);
+
+        app(\App\Services\Accounting\FichasTecnicas\FichProfesionalFabricSyncService::class)
+            ->completar([$id], \App\Models\User::query()->find($this->userId));
+
+        $this->assertSame('NOMBRE YA CORREGIDO', DB::table('fich_profesionales')->where('id', $id)->value('nombre'));
+        $this->assertSame('85455081', DB::table('fich_profesionales')->where('id', $id)->value('identificacion'));
+    }
+
+    /** El PDF muestra nombre y cedula reales (no el codigo dos veces) y usa la fuente Arimo. */
+    public function testElPdfMuestraNombreYCedulaRealesConFuenteArimo(): void
+    {
+        [, $codigo] = $this->profesionalSoloConCodigo();
+        $this->actingAs(\App\Models\User::query()->find($this->userId), 'api');
+
+        $ficha = $this->fichaConServicio([$codigo], '2035-01-01', '2035-12-31');
+        $pdf   = app(FichPdfService::class);
+
+        $html = $pdf->generarHtml($ficha->id);
+        $this->assertStringContainsString('JUAN CARLOS SIERRA RODRIGUEZ', $html);
+        $this->assertStringContainsString('85455081', $html);
+        $this->assertStringNotContainsString(">{$codigo}</td>", $html);
+
+        $this->assertStringContainsString('Arimo', $pdf->generar($ficha->id), 'La fuente Arimo debe quedar embebida');
+    }
     // ── PDF ──────────────────────────────────────────────────────────────
 
     /**
