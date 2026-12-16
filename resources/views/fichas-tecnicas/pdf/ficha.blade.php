@@ -61,6 +61,9 @@
             text-align: center;
         }
 
+        .sec-tbl { margin: 0; page-break-after: avoid; }
+        .sec-tbl td { border-bottom: 0; }
+
         .cen  { text-align: center; }
         .num  { text-align: right; }
         .left { text-align: left; }
@@ -183,9 +186,9 @@
 @endif
 
 {{-- ══════════════════ 1. DATOS GENERALES ══════════════════ --}}
+<table class="sec-tbl"><tr><td class="sec">1. DATOS GENERALES</td></tr></table>
 <table>
     <tbody>
-        <tr><td colspan="4" class="sec">1. DATOS GENERALES</td></tr>
         <tr>
             <td class="left lbl" width="19%">Nombre del Prestador:</td>
             <td class="left" width="31%">{{ $ficha->agremiacion->nombre ?? '—' }}</td>
@@ -243,9 +246,9 @@
 </table>
 
 {{-- ══════════════════ 2. RELACIÓN DE PROFESIONALES ══════════════════ --}}
+<table class="sec-tbl"><tr><td class="sec">2. RELACIÓN DE PROFESIONALES PRESTADORES DE LOS SERVICIOS</td></tr></table>
 <table>
     <tbody>
-        <tr><td colspan="3" class="sec">2. RELACIÓN DE PROFESIONALES PRESTADORES DE LOS SERVICIOS</td></tr>
         <tr>
             <th width="50%">NOMBRE COMPLETO</th>
             <th width="25%">DOCUMENTO</th>
@@ -264,18 +267,18 @@
 </table>
 
 {{-- ══════════════════ 3. SERVICIOS Y TARIFAS ══════════════════ --}}
+<table class="sec-tbl"><tr><td class="sec">3. DESCRIPCIÓN DE SERVICIOS Y TARIFAS CONTRATADOS</td></tr></table>
 <table>
     <thead>
-        <tr><td colspan="8" class="sec">3. DESCRIPCIÓN DE SERVICIOS Y TARIFAS CONTRATADOS</td></tr>
         <tr>
             <th width="4%">No.</th>
-            <th width="13%">Servicio</th>
-            <th width="29%">Descripción</th>
-            <th width="9%">Forma Pago</th>
-            <th width="8%">Homólogo</th>
-            <th width="7%">Variación</th>
-            <th width="10%">Valor</th>
-            <th width="20%">Observación del Ítem</th>
+            <th width="10%">Servicio</th>
+            <th width="31%">Descripción</th>
+            <th width="11%">Forma Pago</th>
+            <th width="9%">Homólogo</th>
+            <th width="8%">Variación</th>
+            <th width="11%">Valor</th>
+            <th width="16%">Observación del Ítem</th>
         </tr>
     </thead>
     <tbody>
@@ -303,7 +306,7 @@
                         -
                     @endif
                 </td>
-                <td class="num">${{ number_format((float) $d->valor, 2, ',', '.') }}</td>
+                <td class="num">{{ (float) $d->valor > 0 ? '$'.number_format((float) $d->valor, 2, ',', '.') : '-' }}</td>
                 <td class="left">{{ $d->obs_item_descripcion ?: '-' }}</td>
             </tr>
         @empty
@@ -318,9 +321,9 @@
 </table>
 
 {{-- ══════════════════ 4. OBSERVACIONES GENERALES ══════════════════ --}}
+<table class="sec-tbl"><tr><td class="sec">4. OBSERVACIONES GENERALES</td></tr></table>
 <table>
     <tbody>
-        <tr><td colspan="2" class="sec">4. OBSERVACIONES GENERALES</td></tr>
         @forelse ($ficha->observaciones as $i => $obs)
             <tr>
                 <td class="cen" width="5%">{{ $i + 1 }}</td>
@@ -333,9 +336,9 @@
 </table>
 
 {{-- ══════════════════ 5. PÓLIZA DE RIESGOS ══════════════════ --}}
+<table class="sec-tbl"><tr><td class="sec">5. PÓLIZA DE RIESGOS</td></tr></table>
 <table>
     <tbody>
-        <tr><td colspan="2" class="sec">5. PÓLIZA DE RIESGOS</td></tr>
         <tr>
             <td class="left" width="30%">PÓLIZA DE RESPONSABILIDAD CIVIL DE CLÍNICAS Y HOSPITALES</td>
             <td class="left" width="70%">{{ $polizaCuantia }}</td>
@@ -357,9 +360,9 @@
 </table>
 
 {{-- ══════════════════ 6. CHEQUEO DOCUMENTAL ══════════════════ --}}
+<table class="sec-tbl"><tr><td class="sec">6. CHEQUEO DOCUMENTAL</td></tr></table>
 <table>
     <tbody>
-        <tr><td colspan="2" class="sec">6. CHEQUEO DOCUMENTAL</td></tr>
         <tr>
             <th width="78%">DESCRIPCIÓN DEL DOCUMENTO</th>
             <th width="22%">VERIFICACIÓN LEGAL</th>
@@ -382,9 +385,9 @@
 </table>
 
 {{-- ══════════════════ 7. LEGALIZACIÓN - FIRMAS ══════════════════ --}}
+<table class="sec-tbl"><tr><td class="sec">7. LEGALIZACIÓN - FIRMAS DE LAS PARTES</td></tr></table>
 <table>
     <tbody>
-        <tr><td colspan="4" class="sec">7. LEGALIZACIÓN - FIRMAS DE LAS PARTES</td></tr>
         <tr>
             {{-- Contratista: espacio para firma manuscrita/escaneada --}}
             <td class="cen firma-espacio" width="25%"></td>

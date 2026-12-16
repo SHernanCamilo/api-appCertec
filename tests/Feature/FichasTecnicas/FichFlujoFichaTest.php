@@ -837,6 +837,35 @@ final class FichFlujoFichaTest extends TestCase
         $this->assertStringContainsString('CONSULTA DE PRIMERA VEZ POR MEDICINA ESPECIALIZADA', $html);
     }
 
+    /**
+     * Regresion: DomPDF toma los anchos de la PRIMERA fila de una tabla con
+     * table-layout fixed. Si esa fila es el titulo con colspan, todas las
+     * columnas quedan iguales y "Descripcion" parte las palabras. La columna
+     * Descripcion debe ser la mas ancha de la tabla de servicios.
+     */
+    public function testLaColumnaDescripcionDelPdfEsLaMasAncha(): void
+    {
+        $ficha = $this->fichaConServicio([$this->nuevoProfesional()], '2035-01-01', '2035-12-31');
+        $html  = app(FichPdfService::class)->generarHtml($ficha->id);
+
+        $anchos = [];
+        $dompdf = new \Dompdf\Dompdf();
+        $dompdf->setCallbacks([['event' => 'end_frame', 'f' => function ($frame) use (&$anchos): void {
+            $nodo = $frame->get_node();
+            if ($nodo !== null && $nodo->nodeName === 'th') {
+                $anchos[trim($nodo->textContent)] ??= $frame->get_border_box()['w'];
+            }
+        }]]);
+        $dompdf->loadHtml($html);
+        $dompdf->setPaper('letter');
+        $dompdf->render();
+
+        $this->assertArrayHasKey('Descripción', $anchos);
+        $this->assertSame(max(array_intersect_key($anchos, array_flip([
+            'No.', 'Servicio', 'Descripción', 'Forma Pago', 'Homólogo', 'Variación', 'Valor', 'Observación del Ítem',
+        ]))), $anchos['Descripción']);
+        $this->assertGreaterThan($anchos['No.'] * 4, $anchos['Descripción']);
+    }
     /** El binario del PDF se genera y es un PDF válido (cabecera %PDF). */
     public function testGeneraElBinarioDelPdf(): void
     {
