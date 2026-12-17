@@ -45,12 +45,14 @@ class FichFichaController extends BaseFichasController
         );
     }
 
+    /** Detalle de ficha: respeta el mismo alcance de visibilidad que el listado. */
     public function show(int $id): JsonResponse
     {
-        return $this->ejecutar(
-            fn () => $this->fichas->obtener($id),
-            'Error al obtener la ficha técnica'
-        );
+        return $this->ejecutar(function () use ($id) {
+            $this->autorizarFicha($id, 'ver');
+
+            return $this->fichas->obtener($id);
+        }, 'Error al obtener la ficha técnica');
     }
 
     public function store(StoreFichaRequest $request): JsonResponse
@@ -80,6 +82,8 @@ class FichFichaController extends BaseFichasController
     public function update(UpdateFichaRequest $request, int $id): JsonResponse
     {
         return $this->ejecutar(function () use ($request, $id) {
+            $this->autorizarFicha($id, 'editar');
+
             $ficha = $this->fichas->actualizar($id, $request->validated(), $this->usuarioId());
             $this->profesionalesSync->completar($ficha->profesionales()->pluck('fich_profesionales.id'));
 
@@ -93,10 +97,11 @@ class FichFichaController extends BaseFichasController
     /** Cancelación lógica (legacy: estado 7 ELIMINADA). */
     public function destroy(Request $request, int $id): JsonResponse
     {
-        return $this->ejecutar(
-            fn () => $this->fichas->cancelar($id, $this->usuarioId(), $request->input('motivo')),
-            'Error al cancelar la ficha técnica'
-        );
+        return $this->ejecutar(function () use ($request, $id) {
+            $this->autorizarFicha($id, 'cancelar');
+
+            return $this->fichas->cancelar($id, $this->usuarioId(), $request->input('motivo'));
+        }, 'Error al cancelar la ficha técnica');
     }
 
     /** Crea una actualización (OS) a partir de una ficha finalizada. */
@@ -112,20 +117,21 @@ class FichFichaController extends BaseFichasController
             'detalles'        => ['nullable', 'array'],
         ]);
 
-        return $this->ejecutar(
-            fn () => $this->fichas->crearActualizacion($id, $request->all(), $this->usuarioId()),
-            'Error al crear la actualización de la ficha',
-            201
-        );
+        return $this->ejecutar(function () use ($request, $id) {
+            $this->autorizarFicha($id, 'solicitar_modificacion');
+
+            return $this->fichas->crearActualizacion($id, $request->all(), $this->usuarioId());
+        }, 'Error al crear la actualización de la ficha', 201);
     }
 
     /** Bitácora de cambios de estado (alimentada por trigger). */
     public function historial(int $id): JsonResponse
     {
-        return $this->ejecutar(
-            fn () => $this->auditoria->historial($id),
-            'Error al obtener el historial de la ficha'
-        );
+        return $this->ejecutar(function () use ($id) {
+            $this->autorizarFicha($id, 'ver');
+
+            return $this->auditoria->historial($id);
+        }, 'Error al obtener el historial de la ficha');
     }
 
     /**
@@ -181,6 +187,8 @@ class FichFichaController extends BaseFichasController
         ]);
 
         return $this->ejecutar(function () use ($id, $datos) {
+            $this->autorizarFicha($id, 'editar');
+
             $ficha = $this->fichas->sincronizarProfesionales(
                 $id,
                 array_map('strval', $datos['profesionales']),
@@ -203,9 +211,10 @@ class FichFichaController extends BaseFichasController
      */
     public function versiones(int $id): JsonResponse
     {
-        return $this->ejecutar(
-            fn () => $this->fichas->cadenaDeVersiones($id),
-            'Error al obtener las versiones de la ficha'
-        );
+        return $this->ejecutar(function () use ($id) {
+            $this->autorizarFicha($id, 'ver');
+
+            return $this->fichas->cadenaDeVersiones($id);
+        }, 'Error al obtener las versiones de la ficha');
     }
 }

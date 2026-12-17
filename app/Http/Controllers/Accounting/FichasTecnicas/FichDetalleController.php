@@ -6,6 +6,8 @@ namespace App\Http\Controllers\Accounting\FichasTecnicas;
 
 use App\DTO\FichasTecnicas\DetalleFichaDTO;
 use App\Http\Requests\FichasTecnicas\StoreDetalleRequest;
+use App\Models\Accounting\FichasTecnicas\FichDetalle;
+use App\Models\Accounting\FichasTecnicas\FichObservacion;
 use App\Services\Accounting\FichasTecnicas\FichFichaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -25,10 +27,11 @@ class FichDetalleController extends BaseFichasController
     /** Detalles enriquecidos (CUPS, homólogo y observación ya resueltos). */
     public function index(int $idFicha): JsonResponse
     {
-        return $this->ejecutar(
-            fn () => $this->fichas->detallesEnriquecidos($idFicha),
-            'Error al obtener los servicios de la ficha'
-        );
+        return $this->ejecutar(function () use ($idFicha) {
+            $this->autorizarFicha($idFicha, 'ver');
+
+            return $this->fichas->detallesEnriquecidos($idFicha);
+        }, 'Error al obtener los servicios de la ficha');
     }
 
     /**
@@ -40,6 +43,8 @@ class FichDetalleController extends BaseFichasController
     public function store(StoreDetalleRequest $request, int $idFicha): JsonResponse
     {
         return $this->ejecutar(function () use ($request, $idFicha) {
+            $this->autorizarFicha($idFicha, 'editar');
+
             $dtos = DetalleFichaDTO::collection($request->items());
 
             return count($dtos) === 1
@@ -50,19 +55,21 @@ class FichDetalleController extends BaseFichasController
 
     public function update(StoreDetalleRequest $request, int $idFicha, int $idDetalle): JsonResponse
     {
-        return $this->ejecutar(
-            fn () => $this->fichas->actualizarDetalle(
+        return $this->ejecutar(function () use ($request, $idFicha, $idDetalle) {
+            $this->autorizarDetalle($idFicha, $idDetalle);
+
+            return $this->fichas->actualizarDetalle(
                 $idDetalle,
                 DetalleFichaDTO::fromArray($request->validated()),
                 $this->usuarioId()
-            ),
-            'Error al actualizar el servicio'
-        );
+            );
+        }, 'Error al actualizar el servicio');
     }
 
     public function destroy(int $idFicha, int $idDetalle): JsonResponse
     {
-        return $this->ejecutar(function () use ($idDetalle): JsonResponse {
+        return $this->ejecutar(function () use ($idFicha, $idDetalle): JsonResponse {
+            $this->autorizarDetalle($idFicha, $idDetalle);
             $this->fichas->eliminarDetalle($idDetalle, $this->usuarioId());
 
             return response()->json(['success' => true, 'message' => 'Servicio eliminado.']);
@@ -77,19 +84,41 @@ class FichDetalleController extends BaseFichasController
             'desc_obs' => ['required', 'string', 'max:500'],
         ]);
 
-        return $this->ejecutar(
-            fn () => $this->fichas->agregarObservacion($idFicha, $datos['desc_obs'], $this->usuarioId()),
-            'Error al agregar la observación',
-            201
-        );
+        return $this->ejecutar(function () use ($idFicha, $datos) {
+            $this->autorizarFicha($idFicha, 'editar');
+
+            return $this->fichas->agregarObservacion($idFicha, $datos['desc_obs'], $this->usuarioId());
+        }, 'Error al agregar la observación', 201);
     }
 
     public function destroyObservacion(int $idFicha, int $idObservacion): JsonResponse
     {
-        return $this->ejecutar(function () use ($idObservacion): JsonResponse {
+        return $this->ejecutar(function () use ($idFicha, $idObservacion): JsonResponse {
+            $this->autorizarFicha($idFicha, 'editar');
+
+            // La observación debe pertenecer a la ficha autorizada (evita IDOR por id cruzado).
+            FichObservacion::query()
+                ->where('id', $idObservacion)
+                ->where('id_ficha', $idFicha)
+                ->firstOrFail();
+
             $this->fichas->eliminarObservacion($idObservacion);
 
             return response()->json(['success' => true, 'message' => 'Observación eliminada.']);
         }, 'Error al eliminar la observación');
+    }
+
+    /**
+     * Autoriza la edición de la ficha y comprueba que el servicio pertenezca a ella.
+     * Sin esta verificación, un {idDetalle} ajeno se editaría con el permiso de otra ficha.
+     */
+    private function autorizarDetalle(int $idFicha, int $idDetalle): void
+    {
+        $this->autorizarFicha($idFicha, 'editar');
+
+        FichDetalle::query()
+            ->where('id', $idDetalle)
+            ->where('id_ficha', $idFicha)
+            ->firstOrFail();
     }
 }

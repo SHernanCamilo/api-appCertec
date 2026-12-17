@@ -6,6 +6,7 @@ namespace Tests\Feature\FichasTecnicas;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use Tests\Feature\FichasTecnicas\Concerns\AsignaPerfilesFichas;
 use Tests\TestCase;
 
 /**
@@ -40,6 +41,14 @@ use Tests\TestCase;
 final class FichAlcanceSeguridadTest extends TestCase
 {
     use DatabaseTransactions;
+    use AsignaPerfilesFichas;
+
+    /** Rol Spatie histórico → perfil de Fichas que le da los mismos permisos. */
+    private const PERFIL_POR_ROL = [
+        'generador-fichas'   => 'FICHAS-GENERADOR',
+        'autorizador-fichas' => 'FICHAS-AUTORIZADOR',
+        'aprobador-fichas'   => 'FICHAS-APROBADOR',
+    ];
 
     // ─── Contexto compartido entre tests ─────────────────────────────────
     private int $empresaId;
@@ -68,6 +77,11 @@ final class FichAlcanceSeguridadTest extends TestCase
         app('config')->set('database.default', 'mysql');
         DB::purge('mysql');
         DB::reconnect('mysql');
+
+        // La reconexión deja la transacción de DatabaseTransactions en la conexión
+        // anterior: se abre una nueva sobre la conexión definitiva para que los datos
+        // de la prueba se reviertan y no queden en jadeonedevs.
+        DB::connection('mysql')->beginTransaction();
 
         // ── Empresa con más sucursales (id=1, Medilaser) ──────────────────
         $this->empresaId = (int) DB::table('config_ubi_sucursales')
@@ -574,6 +588,12 @@ final class FichAlcanceSeguridadTest extends TestCase
             'model_type' => 'App\\Models\\User',
             'model_id'   => $userId,
         ]);
+
+        // La autorización del módulo es por permisos (rol propio → perfil), no por
+        // roles Spatie: se asigna además el perfil equivalente.
+        if (isset(self::PERFIL_POR_ROL[$nombreRol])) {
+            $this->asignarPerfilesFichas($userId, [self::PERFIL_POR_ROL[$nombreRol]]);
+        }
 
         // Asignar empresa
         DB::table('seg_empresa_user')->insertOrIgnore([

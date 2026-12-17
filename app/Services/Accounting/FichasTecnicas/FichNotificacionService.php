@@ -8,6 +8,7 @@ use App\Enums\FichasTecnicas\EstadoFicha;
 use App\Models\Accounting\FichasTecnicas\FichFicha;
 use App\Models\Notificaciones\NotifEmailLog;
 use App\Models\Notificaciones\NotifPlantilla;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 
@@ -26,6 +27,10 @@ final class FichNotificacionService
     private const PLANTILLA = 'FICHA_TECNICA_CAMBIO_ESTADO';
 
     private const TIPO_LOG = 'FICHA_TECNICA_ESTADO';
+
+    public function __construct(private readonly FichAutorizacionService $autorizacion)
+    {
+    }
 
     /**
      * Envía la notificación correspondiente al nuevo estado de la ficha.
@@ -71,16 +76,17 @@ final class FichNotificacionService
     /**
      * Destinatarios según el punto del flujo.
      *
-     *  - Enviada a autorización  → Dirección Médica
-     *  - Autorizada              → Vicepresidencia Financiera
+     *  - Enviada a autorización  → autorizadores (ichas-autorizar) cuyo alcance
+     *                              cubre la sucursal de la ficha
+     *  - Autorizada              → aprobadores (ichas-aprobar)
      *  - Aprobada / vigente      → generador + autorizador
      *  - Corrección requerida    → generador
      *
      * @return list<string>
      */
-    private function destinatarios(FichFicha $ficha, EstadoFicha $estado): array
+    public function destinatarios(FichFicha $ficha, EstadoFicha $estado): array
     {
-        $roles = config('fichas_tecnicas.roles');
+        $ficha->loadMissing(['generador:id,name,email', 'autorizador:id,name,email', 'aprobador:id,name,email']);
 
         $correos = match (true) {
             // Devolución para corrección: vuelve al generador.
@@ -88,15 +94,19 @@ final class FichNotificacionService
                 $ficha->generador?->email,
             ],
 
-            // Entra al flujo: avisa a la Dirección Médica.
-            in_array($estado, EstadoFicha::pendientesAutorizacion(), true) => $this->correosDeRol(
-                $roles['autorizador']
+            // Entra al flujo: avisa solo a los autorizadores de la sucursal de la ficha.
+            in_array($estado, EstadoFicha::pendientesAutorizacion(), true) => $this->correosDeUsuarios(
+                fn (): Collection => $this->autorizacion->autorizadoresDe($ficha),
+                'autorizadores'
             ),
 
             // Autorizada: avisa a la Vicepresidencia Financiera.
             in_array($estado, EstadoFicha::pendientesRevisionFinanciera(), true) => [
                 $ficha->aprobador?->email,
-                ...$this->correosDeRol($roles['aprobador']),
+                ...$this->correosDeUsuarios(
+                    fn (): Collection => $this->autorizacion->aprobadoresDe($ficha),
+                    'aprobadores'
+                ),
             ],
 
             // Formalizada: confirma a quienes participaron.
@@ -120,35 +130,31 @@ final class FichNotificacionService
     }
 
     /**
-     * Correos de los usuarios con un rol Spatie determinado.
+     * Correos de los usuarios que resuelve `$resolver` (permisos, no roles Spatie).
      *
      * En el legacy los destinatarios llegaban como campos ocultos del
      * formulario (`$_POST['aprobador']`), lo que permitía manipularlos
      * desde el navegador.
      *
+     * @param  callable(): Collection<int, \App\Models\User>  $resolver
      * @return list<string>
      */
-    private function correosDeRol(string $rol): array
+    private function correosDeUsuarios(callable $resolver, string $etiqueta): array
     {
         try {
             /** @var list<string> $correos */
-            $correos = \App\Models\User::query()
-                ->where('estado', true)
-                ->whereHas('roles', fn ($q) => $q->where('name', $rol))
-                ->pluck('email')
-                ->all();
+            $correos = $resolver()->pluck('email')->filter()->values()->all();
 
             return $correos;
         } catch (\Throwable $e) {
-            Log::channel('daily')->warning('Fichas Técnicas: no se pudieron resolver correos por rol', [
-                'rol'   => $rol,
+            Log::channel('daily')->warning('Fichas Técnicas: no se pudieron resolver los destinatarios', [
+                'grupo' => $etiqueta,
                 'error' => $e->getMessage(),
             ]);
 
             return [];
         }
     }
-
     private function asunto(FichFicha $ficha, EstadoFicha $estado): string
     {
         $referencia = $ficha->consecutivo !== null && $ficha->consecutivo !== ''

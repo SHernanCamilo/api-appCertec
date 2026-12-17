@@ -23,7 +23,10 @@ use Illuminate\Support\Facades\DB;
  * El paso "Generar" es implícito: el flujo arranca cuando el generador envía la
  * ficha a autorización, no cuando la crea.
  *
- * Requiere: FichasTecnicasModuloSeeder ejecutado antes (crea los roles).
+ * Requiere: la migración seed_modulo_fichas_tecnicas (permisos ichas-*) y, para
+ * asignarlos, los perfiles FICHAS-* de la migración crear_perfiles_fichas_tecnicas.
+ * La migración 2026_12_16_000001_aprobadores_fichas_por_permiso aplica este mismo
+ * cambio sobre instalaciones ya sembradas.
  */
 class FichasTecnicasWorkflowSeeder extends Seeder
 {
@@ -78,8 +81,8 @@ class FichasTecnicasWorkflowSeeder extends Seeder
                 'orden'         => 1,
                 'nombre_paso'   => 'Autorización Dirección Médica',
                 'rol_aprobador' => 'autorizador-fichas',
-                'rol_spatie'    => 'autorizador-fichas',
-                'alcance'       => 'sucursal',
+                'permiso'       => 'fichas-autorizar',
+                'alcance'       => 'empresa',
                 'rechazo'       => true,
                 'contexto'      => 'El Director Médico revisa la información médica y operativa de la ficha. '
                     .'Puede autorizar o devolver para corrección con observación obligatoria.',
@@ -88,7 +91,7 @@ class FichasTecnicasWorkflowSeeder extends Seeder
                 'orden'         => 2,
                 'nombre_paso'   => 'Aprobación Vicepresidencia Financiera',
                 'rol_aprobador' => 'aprobador-fichas',
-                'rol_spatie'    => 'aprobador-fichas',
+                'permiso'       => 'fichas-aprobar',
                 'alcance'       => 'empresa',
                 'rechazo'       => true,
                 'contexto'      => 'El VP Financiero revisa la información financiera y contractual. '
@@ -111,8 +114,8 @@ class FichasTecnicasWorkflowSeeder extends Seeder
 
             WfAprobador::create([
                 'id_paso'        => $paso->id,
-                'tipo_aprobador' => WfAprobador::TIPO_ROL_SPATIE,
-                'rol_spatie'     => $p['rol_spatie'],
+                'tipo_aprobador' => WfAprobador::TIPO_PERMISO,
+                'permiso_codigo' => $p['permiso'],
                 'alcance'        => $p['alcance'],
                 'es_suplente'    => false,
                 'estado'         => true,

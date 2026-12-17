@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Accounting\FichasTecnicas;
 
 use App\Http\Requests\FichasTecnicas\ValidacionFichaRequest;
-use App\Models\Accounting\FichasTecnicas\FichFicha;
 use App\Services\Accounting\FichasTecnicas\FichFichaService;
 use App\Services\Accounting\FichasTecnicas\FichValidacionService;
 use App\Services\Accounting\FichasTecnicas\FichVentanaEnvioService;
@@ -44,19 +43,21 @@ class FichValidacionController extends BaseFichasController
         $datos       = $request->validated();
         $observacion = trim((string) ($datos['observacion'] ?? ''));
         $consecutivo = $datos['consecutivo'] ?? null;
-        $esAprobador = $this->tieneAlgunRol(auth('api')->user(), [self::ROL_APROBADOR]);
 
-        return $this->ejecutar(
-            fn () => match ($accion) {
+        return $this->ejecutar(function () use ($id, $accion, $observacion, $consecutivo) {
+            // Permiso + propiedad/alcance según la acción. El nivel de la devolución
+            // (autorizador o aprobador) lo deduce el servicio del estado de la ficha.
+            $this->autorizarFicha($id, $accion);
+
+            return match ($accion) {
                 'enviar'    => $this->validacion->enviar($id, $this->usuarioId(), $observacion ?: null),
                 'reenviar'  => $this->validacion->reenviar($id, $this->usuarioId(), $observacion ?: null),
                 'autorizar' => $this->validacion->autorizar($id, $this->usuarioId(), $observacion),
                 'aprobar'   => $this->validacion->aprobar($id, $this->usuarioId(), $observacion ?: null, $consecutivo),
-                'rechazar'  => $this->validacion->rechazar($id, $this->usuarioId(), $observacion, $esAprobador),
+                'rechazar'  => $this->validacion->rechazar($id, $this->usuarioId(), $observacion, false),
                 default     => throw new InvalidArgumentException("Acción no válida: {$accion}"),
-            },
-            'Error al procesar la validación de la ficha técnica'
-        );
+            };
+        }, 'Error al procesar la validación de la ficha técnica');
     }
 
     /**
@@ -83,6 +84,8 @@ class FichValidacionController extends BaseFichasController
         ]);
 
         return $this->ejecutar(function () use ($datos, $id) {
+            $this->autorizarFicha($id, 'solicitar_modificacion');
+
             $nueva = $this->validacion->solicitarModificacion(
                 $id,
                 $this->usuarioId(),
@@ -108,13 +111,14 @@ class FichValidacionController extends BaseFichasController
      */
     public function consecutivoSugerido(int $id): JsonResponse
     {
-        return $this->ejecutar(
-            fn (): JsonResponse => response()->json([
+        return $this->ejecutar(function () use ($id): JsonResponse {
+            $this->autorizarFicha($id, 'aprobar');
+
+            return response()->json([
                 'success'     => true,
                 'consecutivo' => $this->validacion->consecutivoSugerido($id),
-            ]),
-            'Error al calcular el consecutivo sugerido'
-        );
+            ]);
+        }, 'Error al calcular el consecutivo sugerido');
     }
 
     /**
@@ -126,17 +130,13 @@ class FichValidacionController extends BaseFichasController
     public function acciones(int $id): JsonResponse
     {
         return $this->ejecutar(function () use ($id) {
-            $ficha = FichFicha::query()->findOrFail($id);
-            $user  = auth('api')->user();
-
-            $roles = $user !== null && method_exists($user, 'getRoleNames')
-                ? $user->getRoleNames()->all()
-                : [];
+            $ficha = $this->autorizarFicha($id, 'ver');
+            $user  = $this->usuarioActual();
 
             return [
                 'estado'         => $ficha->estadoEnum()->value,
                 'estado_label'   => $ficha->estadoEnum()->label(),
-                'acciones'       => $this->validacion->accionesDisponibles($ficha, $roles, $this->usuarioId()),
+                'acciones'       => $this->validacion->accionesDisponibles($ficha, $user),
                 'workflow'       => $this->workflow->trazabilidad($ficha),
             ];
         }, 'Error al obtener las acciones disponibles');
@@ -162,7 +162,7 @@ class FichValidacionController extends BaseFichasController
     public function trazabilidad(int $id): JsonResponse
     {
         return $this->ejecutar(
-            fn () => $this->workflow->trazabilidad(FichFicha::query()->findOrFail($id)),
+            fn () => $this->workflow->trazabilidad($this->autorizarFicha($id, 'ver')),
             'Error al obtener la trazabilidad del flujo'
         );
     }

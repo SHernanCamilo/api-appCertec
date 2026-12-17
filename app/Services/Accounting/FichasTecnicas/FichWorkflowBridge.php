@@ -117,7 +117,11 @@ final class FichWorkflowBridge
     /** Cancela la instancia cuando la ficha se cancela. */
     public function cancelar(FichFicha $ficha, int $usuarioId, string $motivo): void
     {
-        $this->cerrarInstanciaAbierta($ficha, $usuarioId, $motivo);
+        try {
+            $this->cerrarInstanciaAbierta($ficha, $usuarioId, $motivo);
+        } catch (\Throwable $e) {
+            $this->registrarFallo('cancelar', $ficha, $e);
+        }
     }
 
     /**

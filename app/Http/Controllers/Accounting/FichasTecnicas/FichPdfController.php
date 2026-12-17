@@ -28,6 +28,8 @@ class FichPdfController extends BaseFichasController
     public function generar(Request $request, int $id): Response|JsonResponse
     {
         try {
+            $this->autorizarFicha($id, 'pdf');
+
             $contenido = $this->pdf->generar($id);
             $nombre    = $this->pdf->nombreArchivo($id);
             $inline    = ! $request->boolean('descargar');
@@ -48,17 +50,23 @@ class FichPdfController extends BaseFichasController
     /** PDF en base64, útil para previsualizar en un visor embebido. */
     public function base64(int $id): JsonResponse
     {
-        return $this->ejecutar(fn (): array => [
-            'filename' => $this->pdf->nombreArchivo($id),
-            'mime'     => 'application/pdf',
-            'base64'   => base64_encode($this->pdf->generar($id)),
-        ], 'Error al generar el PDF de la ficha técnica');
+        return $this->ejecutar(function () use ($id): array {
+            $this->autorizarFicha($id, 'pdf');
+
+            return [
+                'filename' => $this->pdf->nombreArchivo($id),
+                'mime'     => 'application/pdf',
+                'base64'   => base64_encode($this->pdf->generar($id)),
+            ];
+        }, 'Error al generar el PDF de la ficha técnica');
     }
 
     /** HTML de la ficha, para previsualización rápida sin renderizar el PDF. */
     public function preview(int $id): Response|JsonResponse
     {
         try {
+            $this->autorizarFicha($id, 'pdf');
+
             return response($this->pdf->generarHtml($id), 200, ['Content-Type' => 'text/html; charset=UTF-8']);
         } catch (Throwable $e) {
             return $this->ejecutar(static function () use ($e): void {

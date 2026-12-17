@@ -14,6 +14,7 @@ use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 /**
@@ -37,6 +38,8 @@ final class FichFichaService
     public function __construct(
         private readonly FichConflictoService $conflictos,
         private readonly FichAuditoriaService $auditoria,
+        private readonly FichWorkflowBridge $workflow,
+        private readonly FichNotificacionService $notificaciones,
     ) {
     }
 
@@ -450,6 +453,10 @@ final class FichFichaService
 
     /**
      * Cancelación lógica (legacy: estado 7 "ELIMINADA", nunca DELETE físico).
+     *
+     * Además de cambiar el estado, cierra la instancia abierta del motor de
+     * flujos (si la hay) y avisa al generador. Ambos pasos son best-effort: un
+     * fallo del motor o del correo se registra pero no revierte la cancelación.
      */
     public function cancelar(int $id, int $usuarioId, ?string $motivo = null): FichFicha
     {
@@ -463,12 +470,28 @@ final class FichFichaService
             );
         }
 
-        return DB::transaction(function () use ($ficha, $usuarioId, $motivo, $destino): FichFicha {
+        $ficha = DB::transaction(function () use ($ficha, $usuarioId, $motivo, $destino): FichFicha {
             $this->auditoria->marcarUsuario($usuarioId, $motivo ?? 'Ficha cancelada');
             $ficha->update(['id_estado' => $destino->id()]);
 
             return $ficha->refresh();
         });
+
+        $nota = trim((string) $motivo) !== '' ? trim((string) $motivo) : 'Ficha cancelada';
+
+        // Cierra el flujo abierto para que no quede una aprobación pendiente de una ficha cancelada.
+        $this->workflow->cancelar($ficha, $usuarioId, $nota);
+
+        try {
+            $this->notificaciones->notificarCambioEstado($ficha, $destino, $nota);
+        } catch (\Throwable $e) {
+            Log::channel('daily')->error('Fichas Técnicas: falló la notificación de cancelación', [
+                'id_ficha' => $ficha->id,
+                'error'    => $e->getMessage(),
+            ]);
+        }
+
+        return $ficha;
     }
 
     // ─────────────────────────────────────────────────────────────────────

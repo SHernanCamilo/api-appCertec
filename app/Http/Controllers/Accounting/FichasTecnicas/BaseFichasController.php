@@ -8,7 +8,11 @@ use App\Exceptions\FichasTecnicas\ConflictoProfesionalesException;
 use App\Exceptions\FichasTecnicas\TransicionEstadoInvalidaException;
 use App\Exceptions\FichasTecnicas\VentanaEnvioCerradaException;
 use App\Http\Controllers\Controller;
+use App\Models\Accounting\FichasTecnicas\FichFicha;
+use App\Models\User;
 use App\Models\UsuarioContexto;
+use App\Services\Accounting\FichasTecnicas\FichAutorizacionService;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
@@ -28,11 +32,47 @@ use Throwable;
  */
 abstract class BaseFichasController extends Controller
 {
-    /** Roles del módulo (Spatie). */
-    protected const ROL_GENERADOR   = 'generador-fichas';
-    protected const ROL_AUTORIZADOR = 'autorizador-fichas';
-    protected const ROL_APROBADOR   = 'aprobador-fichas';
-    protected const ROL_PARAMETRIZADOR = 'parametrizador-fichas';
+    private ?FichAutorizacionService $autorizacion = null;
+
+    /**
+     * Servicio único de autorización del módulo (permisos, propiedad y alcance).
+     * Se resuelve del contenedor para no obligar a cada controlador a inyectarlo.
+     */
+    protected function autorizacion(): FichAutorizacionService
+    {
+        return $this->autorizacion ??= app(FichAutorizacionService::class);
+    }
+
+    /**
+     * Usuario autenticado del guard api.
+     *
+     * @throws AuthorizationException
+     */
+    protected function usuarioActual(): User
+    {
+        $user = auth('api')->user();
+
+        if (! $user instanceof User) {
+            throw new AuthorizationException('Debe iniciar sesión para continuar.');
+        }
+
+        return $user;
+    }
+
+    /**
+     * Carga la ficha y exige que el usuario pueda ejecutar $accion sobre ella.
+     * Debe invocarse dentro de ejecutar() para que el 403/404 se traduzca a JSON.
+     *
+     * @throws AuthorizationException
+     */
+    protected function autorizarFicha(int $idFicha, string $accion): FichFicha
+    {
+        $ficha = FichFicha::query()->findOrFail($idFicha);
+
+        $this->autorizacion()->garantizar($this->usuarioActual(), $ficha, $accion);
+
+        return $ficha;
+    }
 
     /**
      * Ejecuta la acción traduciendo las excepciones de dominio a HTTP.
@@ -52,6 +92,12 @@ abstract class BaseFichasController extends Controller
                 'success' => true,
                 'data'    => $resultado,
             ], $exito);
+        } catch (AuthorizationException $e) {
+            // 403: el usuario está autenticado pero no puede ejecutar la acción.
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage() !== '' ? $e->getMessage() : 'No tiene permiso para realizar esta acción.',
+            ], 403);
         } catch (ValidationException $e) {
             return response()->json([
                 'success' => false,
@@ -128,9 +174,9 @@ abstract class BaseFichasController extends Controller
     /**
      * Contexto de alcance del usuario autenticado.
      *
-     * Jerarquía de visibilidad:
-     *  - Aprobador / parametrizador : todas las fichas (sin filtro de sucursal).
-     *  - Autorizador                : su(s) sucursal(es) asignadas en
+     * Jerarquía de visibilidad (permisos, ver FichAutorizacionService::nivelVisibilidad):
+     *  - Admin / aprobador / parametrizador / visor : todas las fichas (sin filtro de sucursal).
+     *  - Autorizador (fichas-autorizar) : su(s) sucursal(es) asignadas en
      *                                 `fich_autorizador_sucursal` + tipo_alcance:
      *                                     nacional  → sin filtro
      *                                     regional  → por id_empresa
@@ -164,11 +210,10 @@ abstract class BaseFichasController extends Controller
             'id_empresa' => $idEmpresaSegura,
         ];
 
-        $esAprobador   = $this->tieneAlgunRol($user, [self::ROL_APROBADOR, self::ROL_PARAMETRIZADOR]);
-        $esAutorizador = $this->tieneAlgunRol($user, [self::ROL_AUTORIZADOR]);
+        $nivel = $this->autorizacion()->nivelVisibilidad($user);
 
-        // ── Aprobador: alcance total ───────────────────────────────────────
-        if ($esAprobador) {
+        // ── Admin / aprobador / parametrizador / visor: alcance total ──────
+        if ($nivel === FichAutorizacionService::NIVEL_TODAS) {
             if ($request->filled('id_sucursal')) {
                 $filtros['id_sucursal'] = $request->integer('id_sucursal');
             }
@@ -177,7 +222,7 @@ abstract class BaseFichasController extends Controller
         }
 
         // ── Autorizador: alcance parametrizable ───────────────────────────
-        if ($esAutorizador) {
+        if ($nivel === FichAutorizacionService::NIVEL_ALCANCE) {
             return $this->alcanceAutorizador($user->id, $filtros, $request);
         }
 
@@ -293,10 +338,17 @@ abstract class BaseFichasController extends Controller
             ->where('estado', true)
             ->get(['id_empresa', 'id_sucursal', 'tipo_alcance']);
 
-        // Sin configuración: fallback a una sucursal
+        // Sin configuración: fallback a la sucursal propia del usuario. No se usa el
+        // id_sucursal del request: permitiría a un autorizador sin alcance
+        // consultar cualquier sucursal. Sin sucursal propia no ve nada.
         if ($alcances->isEmpty()) {
-            $idSuc = $request->integer('id_sucursal') ?: auth('api')->user()?->id_sucursal;
-            $filtros['id_sucursal'] = $idSuc;
+            $idSuc = (int) (auth('api')->user()?->id_sucursal ?? 0);
+
+            if ($idSuc > 0) {
+                $filtros['id_sucursal'] = $idSuc;
+            } else {
+                $filtros['id_sucursales'] = [0];
+            }
 
             return $filtros;
         }
@@ -334,18 +386,6 @@ abstract class BaseFichasController extends Controller
         }
 
         return $filtros;
-    }
-
-    /**
-     * @param  list<string>  $roles
-     */
-    protected function tieneAlgunRol(mixed $user, array $roles): bool
-    {
-        try {
-            return method_exists($user, 'hasAnyRole') && $user->hasAnyRole($roles);
-        } catch (Throwable) {
-            return false;
-        }
     }
 
     protected function usuarioId(): int

@@ -8,6 +8,7 @@ use App\Enums\FichasTecnicas\EstadoFicha;
 use App\Exceptions\FichasTecnicas\TransicionEstadoInvalidaException;
 use App\Models\Accounting\FichasTecnicas\FichComentario;
 use App\Models\Accounting\FichasTecnicas\FichFicha;
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -44,6 +45,7 @@ final class FichValidacionService
         private readonly FichAuditoriaService $auditoria,
         private readonly FichVentanaEnvioService $ventana,
         private readonly FichWorkflowBridge $workflow,
+        private readonly FichAutorizacionService $autorizacion,
     ) {
     }
 
@@ -374,51 +376,50 @@ final class FichValidacionService
      * Acciones que el usuario puede ejecutar sobre la ficha en su estado actual.
      *
      * Centraliza en el backend la decisión de qué botones habilitar, en lugar de
-     * replicar la matriz de permisos en el frontend.
+     * replicar la matriz de permisos en el frontend. Combina el estado de la
+     * ficha (máquina de estados) con permisos, propiedad y alcance resueltos por
+     * `FichAutorizacionService`.
      *
-     * @param  list<string>  $roles  Roles Spatie del usuario
      * @return array<string, mixed>
      */
-    public function accionesDisponibles(FichFicha $ficha, array $roles, int $usuarioId): array
+    public function accionesDisponibles(FichFicha $ficha, User $user): array
     {
-        $estado    = $ficha->estadoEnum();
-        $config    = config('fichas_tecnicas.roles');
-        $esPropia  = (int) $ficha->id_user_reg === $usuarioId;
-
-        $esGenerador   = in_array($config['generador'], $roles, true);
-        $esAutorizador = in_array($config['autorizador'], $roles, true);
-        $esAprobador   = in_array($config['aprobador'], $roles, true);
+        $estado = $ficha->estadoEnum();
+        $aut    = $this->autorizacion;
 
         $ventana = $this->ventana->estado();
 
         return [
-            'editar' => $estado->esEditable() && ($esPropia || $esGenerador),
+            'editar' => $estado->esEditable() && $aut->puedeActuarSobre($user, $ficha, 'editar'),
 
             'enviar' => $estado->puedeTransicionarA($estado->estadoAlEnviar())
-                && ($esPropia || $esGenerador)
+                && $aut->puedeActuarSobre($user, $ficha, 'enviar')
                 && $ventana['abierta']
                 && $ficha->total_detalles > 0,
 
-            'autorizar' => in_array($estado, EstadoFicha::pendientesAutorizacion(), true) && $esAutorizador,
+            'autorizar' => in_array($estado, EstadoFicha::pendientesAutorizacion(), true)
+                && $aut->puedeActuarSobre($user, $ficha, 'autorizar'),
 
-            'aprobar' => in_array($estado, EstadoFicha::pendientesRevisionFinanciera(), true) && $esAprobador,
+            'aprobar' => in_array($estado, EstadoFicha::pendientesRevisionFinanciera(), true)
+                && $aut->puedeActuarSobre($user, $ficha, 'aprobar'),
 
             'rechazar' => (
-                (in_array($estado, EstadoFicha::pendientesAutorizacion(), true) && $esAutorizador)
-                || (in_array($estado, EstadoFicha::pendientesRevisionFinanciera(), true) && $esAprobador)
-            ),
+                in_array($estado, EstadoFicha::pendientesAutorizacion(), true)
+                || in_array($estado, EstadoFicha::pendientesRevisionFinanciera(), true)
+            ) && $aut->puedeActuarSobre($user, $ficha, 'rechazar'),
 
-            'solicitar_modificacion' => $ficha->permiteSolicitarModificacion() && ($esPropia || $esGenerador),
+            'solicitar_modificacion' => $ficha->permiteSolicitarModificacion()
+                && $aut->puedeActuarSobre($user, $ficha, 'solicitar_modificacion'),
 
             'cancelar' => $estado->puedeTransicionarA($estado->estadoAlCancelar())
-                && ($esPropia || $esGenerador || $esAprobador),
+                && $aut->puedeActuarSobre($user, $ficha, 'cancelar'),
 
-            'descargar_pdf' => $ficha->consecutivo !== null && $ficha->consecutivo !== '',
+            'descargar_pdf' => $ficha->consecutivo !== null && $ficha->consecutivo !== ''
+                && $aut->puedeActuarSobre($user, $ficha, 'pdf'),
 
             'ventana_envio' => $ventana,
         ];
     }
-
     // ─────────────────────────────────────────────────────────────────────
     // Internos
     // ─────────────────────────────────────────────────────────────────────
