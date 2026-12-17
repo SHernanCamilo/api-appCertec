@@ -58,6 +58,16 @@ class CheckPermission
     }
 
     /**
+     * @param  list<string>  $permisos
+     */
+    public function autoriza($user, array $permisos): bool
+    {
+        $user->load(['rolesCustom.perfiles.modulo', 'rolesCustom.perfiles.permisos']);
+
+        return $this->usuarioTienePermiso($user, $permisos);
+    }
+
+    /**
      * Verificar si el usuario tiene al menos uno de los permisos requeridos
      *
      * @param  \App\Models\User  $user

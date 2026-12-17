@@ -141,6 +141,17 @@ Route::prefix('ropa-hospitalaria')->group(function () {
 });
 
 // =========================================================================
+// FRACTTAL — tickets de GLPI a solicitudes de trabajo
+// =========================================================================
+Route::prefix('fracttal')->group(function () {
+    $controller = App\Http\Controllers\Inventory\Fracttal\FracttalIntegracionController::class;
+
+    Route::get('dashboard', [$controller, 'dashboard']);
+    Route::post('ejecutar', [$controller, 'ejecutar']);
+    Route::post('middleware', [$controller, 'ejecutarMiddleware']);
+});
+
+// =========================================================================
 // INVIMA (datos.gov.co)
 // =========================================================================
 Route::prefix('invima')->group(function () {

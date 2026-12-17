@@ -13,7 +13,7 @@ return new class extends Migration
     {
         Schema::create('glpiFrac_respuesta_fracttals', function (Blueprint $table) {
             $table->id();
-            $table->string('tipo_respuesta', 100)->nullable()->comment('Tipo de respuesta de Fracttal');
+            $table->unsignedTinyInteger('tipo_respuesta')->nullable()->comment('1 creada, 2 OT en proceso, 3 cancelada o rechazada');
             $table->unsignedBigInteger('id_formulario_c')->nullable()->comment('FK a glpiFrac_formulario_c');
             $table->string('solicitud_f_id', 100)->nullable()->comment('ID de solicitud en Fracttal');
             $table->integer('id_status_solicitud')->nullable()->comment('ID del estado de la solicitud');

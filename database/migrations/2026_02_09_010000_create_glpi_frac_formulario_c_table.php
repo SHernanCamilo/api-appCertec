@@ -16,7 +16,7 @@ return new class extends Migration
             $table->integer('glpi_form_id')->nullable()->comment('ID del formulario en GLPI');
             $table->integer('glpi_ticket_id')->nullable()->comment('ID del ticket en GLPI');
             $table->string('glpi_placa_activo', 100)->nullable()->comment('Placa del activo en GLPI');
-            $table->integer('glpi_user_id')->nullable()->comment('ID del usuario en GLPI');
+            $table->string('glpi_user_id', 50)->nullable()->comment('Cédula del técnico en Fracttal');
             $table->text('glpi_observacion')->nullable()->comment('Observaciones del formulario');
             $table->timestamps();
             
