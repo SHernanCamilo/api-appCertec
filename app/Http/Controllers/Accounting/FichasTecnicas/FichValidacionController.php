@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Accounting\FichasTecnicas;
 
 use App\Http\Requests\FichasTecnicas\ValidacionFichaRequest;
+use App\Services\Accounting\FichasTecnicas\FichAgremiacionService;
 use App\Services\Accounting\FichasTecnicas\FichFichaService;
 use App\Services\Accounting\FichasTecnicas\FichValidacionService;
 use App\Services\Accounting\FichasTecnicas\FichVentanaEnvioService;
@@ -26,6 +27,7 @@ class FichValidacionController extends BaseFichasController
         private readonly FichVentanaEnvioService $ventana,
         private readonly FichWorkflowBridge $workflow,
         private readonly FichFichaService $fichas,
+        private readonly FichAgremiacionService $agremiacion,
     ) {
     }
 
@@ -140,6 +142,37 @@ class FichValidacionController extends BaseFichasController
                 'workflow'       => $this->workflow->trazabilidad($ficha),
             ];
         }, 'Error al obtener las acciones disponibles');
+    }
+
+    /**
+     * Estado de la validación de la ficha por la agremiación (para la interfaz).
+     *
+     * `GET /fichas/{id}/agremiacion`
+     */
+    public function agremiacion(int $id): JsonResponse
+    {
+        return $this->ejecutar(
+            fn () => $this->agremiacion->estadoParaUi($this->autorizarFicha($id, 'ver')),
+            'Error al consultar la validación de la agremiación'
+        );
+    }
+
+    /**
+     * Reemite el enlace de validación (invalida el anterior) y lo reenvía por correo.
+     *
+     * `POST /fichas/{id}/agremiacion/reenviar`
+     */
+    public function reenviarAgremiacion(int $id): JsonResponse
+    {
+        return $this->ejecutar(function () use ($id): array {
+            $ficha = $this->autorizarFicha($id, 'reenviar_agremiacion');
+            $this->agremiacion->reenviar($ficha->id, $this->usuarioId());
+
+            return [
+                'mensaje'     => 'Se reenvió el enlace de validación a la agremiación.',
+                'agremiacion' => $this->agremiacion->estadoParaUi($ficha->refresh()),
+            ];
+        }, 'Error al reenviar el enlace de validación a la agremiación');
     }
 
     /**

@@ -30,7 +30,7 @@ class FichFichaController extends BaseFichasController
     }
 
     /**
-     * Listado por bandeja: borradores, procesando, por-autorizar, por-aprobar,
+     * Listado por bandeja: borradores, procesando, por-autorizar, por-aprobar, por-agremiacion,
      * rechazados, finalizadas, vencidas, proximas-vencer.
      */
     public function index(Request $request): JsonResponse

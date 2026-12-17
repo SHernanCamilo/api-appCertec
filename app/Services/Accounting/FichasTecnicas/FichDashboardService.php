@@ -36,6 +36,7 @@ final class FichDashboardService
             COALESCE(SUM(borradores), 0)               AS borradores,
             COALESCE(SUM(pendientes_autorizacion), 0)  AS pendientes_autorizacion,
             COALESCE(SUM(pendientes_financiera), 0)    AS pendientes_financiera,
+            COALESCE(SUM(pendientes_agremiacion), 0)   AS pendientes_agremiacion,
             COALESCE(SUM(en_proceso), 0)               AS en_proceso,
             COALESCE(SUM(por_aprobar), 0)              AS por_aprobar,
             COALESCE(SUM(rechazadas), 0)               AS rechazadas,
@@ -54,6 +55,9 @@ final class FichDashboardService
             'borradores'              => (int) ($fila->borradores ?? 0),
             'pendientes_autorizacion' => (int) ($fila->pendientes_autorizacion ?? 0),
             'pendientes_financiera'   => (int) ($fila->pendientes_financiera ?? 0),
+            // Aprobadas por VP Financiera, a la espera de la validación de la agremiación.
+            // Ya están incluidas en `en_proceso`.
+            'pendientes_agremiacion'  => (int) ($fila->pendientes_agremiacion ?? 0),
             'en_proceso'              => (int) ($fila->en_proceso ?? 0),
             'por_aprobar'             => (int) ($fila->por_aprobar ?? 0),
             // Devoluciones pendientes de corrección por el generador.

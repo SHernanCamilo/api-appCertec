@@ -63,6 +63,39 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Validación por la agremiación (enlace público por correo)
+    |--------------------------------------------------------------------------
+    |
+    | Tras la aprobación de la Vicepresidencia Financiera, la agremiación recibe
+    | un enlace al front `{APP_FRONTEND_URL}/{ruta_frontend}/{token}`. Aceptar
+    | desde ese enlace equivale a su firma digital.
+    |
+    | `dias_vigencia_enlace`: días de validez del enlace desde su emisión/reenvío.
+    |
+    */
+    'agremiacion' => [
+        'dias_vigencia_enlace' => (int) env('FICHAS_AGREMIACION_DIAS_ENLACE', 15),
+        'ruta_frontend'        => 'validacion-ficha',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Notificación a Jurídica (valor por defecto)
+    |--------------------------------------------------------------------------
+    |
+    | La notificación al aprobar la Vicepresidencia Financiera se parametriza en
+    | `wf_pasos.reglas->notificar_al_aprobar` del paso 2 del flujo
+    | FICHAS_TECNICAS_ESTANDAR. Si esa clave no existe, se usa este valor.
+    |
+    */
+    'juridica' => [
+        'activo'   => true,
+        'permisos' => ['fichas-juridica'],
+        'correos'  => [],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Roles del módulo (Spatie)
     |--------------------------------------------------------------------------
     */

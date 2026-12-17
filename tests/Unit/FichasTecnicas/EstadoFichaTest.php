@@ -36,6 +36,9 @@ final class EstadoFichaTest extends TestCase
             'os_aprobada'                      => 12,
             'os_vigente'                       => 13,
             'os_cancelada'                     => 14,
+            // Validación de la agremiación (fase 2).
+            'pendiente_agremiacion'            => 15,
+            'os_pendiente_agremiacion'         => 16,
         ];
 
         foreach ($esperado as $codigo => $id) {
@@ -79,15 +82,40 @@ final class EstadoFichaTest extends TestCase
     {
         $this->assertTrue(EstadoFicha::Borrador->puedeTransicionarA(EstadoFicha::PendienteAutorizacion));
         $this->assertTrue(EstadoFicha::PendienteAutorizacion->puedeTransicionarA(EstadoFicha::PendienteRevisionFinanciera));
-        $this->assertTrue(EstadoFicha::PendienteRevisionFinanciera->puedeTransicionarA(EstadoFicha::Aprobada));
+        // La aprobación financiera ya no formaliza: pasa a validación de la agremiación.
+        $this->assertTrue(EstadoFicha::PendienteRevisionFinanciera->puedeTransicionarA(EstadoFicha::PendienteAgremiacion));
+        $this->assertFalse(EstadoFicha::PendienteRevisionFinanciera->puedeTransicionarA(EstadoFicha::Aprobada));
+        $this->assertTrue(EstadoFicha::PendienteAgremiacion->puedeTransicionarA(EstadoFicha::Aprobada));
         $this->assertTrue(EstadoFicha::Aprobada->puedeTransicionarA(EstadoFicha::Vigente));
+    }
+
+    /** La agremiación solo puede aceptar (aprobada), rechazar (autorización) o cancelarse. */
+    public function testTransicionesDesdePendienteAgremiacion(): void
+    {
+        $this->assertSame(
+            [EstadoFicha::Aprobada, EstadoFicha::PendienteAutorizacion, EstadoFicha::Cancelada],
+            EstadoFicha::PendienteAgremiacion->transicionesPermitidas()
+        );
+        $this->assertSame(
+            [EstadoFicha::OsAprobada, EstadoFicha::OsPendienteAutorizacion, EstadoFicha::OsCancelada],
+            EstadoFicha::OsPendienteAgremiacion->transicionesPermitidas()
+        );
+        $this->assertFalse(EstadoFicha::PendienteAgremiacion->puedeTransicionarA(EstadoFicha::Vigente));
+        $this->assertFalse(EstadoFicha::PendienteAgremiacion->puedeTransicionarA(EstadoFicha::CorreccionRequerida));
+        $this->assertFalse(EstadoFicha::PendienteAgremiacion->esEditable());
+        $this->assertFalse(EstadoFicha::PendienteAgremiacion->permiteSolicitarModificacion());
+        $this->assertSame(EstadoFicha::Aprobada, EstadoFicha::PendienteAgremiacion->estadoAlValidarAgremiacion());
+        $this->assertSame(EstadoFicha::OsAprobada, EstadoFicha::OsPendienteAgremiacion->estadoAlValidarAgremiacion());
+        $this->assertSame(EstadoFicha::PendienteAutorizacion, EstadoFicha::PendienteAgremiacion->estadoAlRechazarAgremiacion());
+        $this->assertSame(EstadoFicha::OsPendienteAutorizacion, EstadoFicha::OsPendienteAgremiacion->estadoAlRechazarAgremiacion());
     }
 
     public function testFlujoCompletoDeActualizacion(): void
     {
         $this->assertTrue(EstadoFicha::OsBorrador->puedeTransicionarA(EstadoFicha::OsPendienteAutorizacion));
         $this->assertTrue(EstadoFicha::OsPendienteAutorizacion->puedeTransicionarA(EstadoFicha::OsPendienteRevisionFinanciera));
-        $this->assertTrue(EstadoFicha::OsPendienteRevisionFinanciera->puedeTransicionarA(EstadoFicha::OsAprobada));
+        $this->assertTrue(EstadoFicha::OsPendienteRevisionFinanciera->puedeTransicionarA(EstadoFicha::OsPendienteAgremiacion));
+        $this->assertTrue(EstadoFicha::OsPendienteAgremiacion->puedeTransicionarA(EstadoFicha::OsAprobada));
         $this->assertTrue(EstadoFicha::OsAprobada->puedeTransicionarA(EstadoFicha::OsVigente));
     }
 
@@ -217,11 +245,11 @@ final class EstadoFichaTest extends TestCase
         );
 
         $this->assertSame(
-            EstadoFicha::OsAprobada,
+            EstadoFicha::OsPendienteAgremiacion,
             EstadoFicha::OsPendienteRevisionFinanciera->estadoAlAprobar()
         );
         $this->assertSame(
-            EstadoFicha::Aprobada,
+            EstadoFicha::PendienteAgremiacion,
             EstadoFicha::PendienteRevisionFinanciera->estadoAlAprobar()
         );
 
@@ -236,6 +264,8 @@ final class EstadoFichaTest extends TestCase
         $this->assertSame(EstadoFicha::OsVigente, EstadoFicha::Vigente->equivalenteOs());
         $this->assertSame(EstadoFicha::Vigente, EstadoFicha::OsVigente->equivalenteFicha());
         $this->assertSame(EstadoFicha::OsBorrador, EstadoFicha::Borrador->equivalenteOs());
+        $this->assertSame(EstadoFicha::OsPendienteAgremiacion, EstadoFicha::PendienteAgremiacion->equivalenteOs());
+        $this->assertSame(EstadoFicha::PendienteAgremiacion, EstadoFicha::OsPendienteAgremiacion->equivalenteFicha());
     }
 
     public function testEsActualizacionIdentificaElFlujoOs(): void
@@ -259,6 +289,7 @@ final class EstadoFichaTest extends TestCase
         $this->assertSame([5, 12], EstadoFicha::ids(EstadoFicha::aprobadas()));
         $this->assertSame([6, 13], EstadoFicha::ids(EstadoFicha::vigentesEstados()));
         $this->assertSame([7, 14], EstadoFicha::ids(EstadoFicha::canceladas()));
+        $this->assertSame([15, 16], EstadoFicha::ids(EstadoFicha::pendientesAgremiacion()));
 
         // "finalizadas" agrupa lo que tiene valor contractual.
         $this->assertSame([5, 6, 12, 13], EstadoFicha::ids(EstadoFicha::finalizadas()));
@@ -272,11 +303,22 @@ final class EstadoFichaTest extends TestCase
 
     public function testEnProcesoSonLosEstadosConDecisionPendiente(): void
     {
-        $this->assertSame([2, 4, 9, 11], EstadoFicha::ids(EstadoFicha::enProceso()));
+        // Incluye la validación de la agremiación (bandeja "En proceso / En validación").
+        $this->assertSame([2, 4, 15, 9, 11, 16], EstadoFicha::ids(EstadoFicha::enProceso()));
 
         foreach (EstadoFicha::enProceso() as $estado) {
-            $this->assertTrue($estado->enFlujoActivo(), "{$estado->value} debería estar en flujo activo");
+            // La agremiación decide por enlace público: no hay instancia del motor de flujos esperando.
+            $esperado = ! in_array($estado, EstadoFicha::pendientesAgremiacion(), true);
+            $this->assertSame($esperado, $estado->enFlujoActivo(), "enFlujoActivo() para {$estado->value}");
         }
+    }
+
+    /** La vigencia no corre mientras la agremiación no haya aceptado. */
+    public function testPendienteAgremiacionNoCuentaVigencia(): void
+    {
+        $this->assertFalse(EstadoFicha::PendienteAgremiacion->cuentaVigencia());
+        $this->assertFalse(EstadoFicha::OsPendienteAgremiacion->cuentaVigencia());
+        $this->assertNotContains(EstadoFicha::PendienteAgremiacion, EstadoFicha::finalizadas());
     }
 
     public function testCuentaVigenciaSoloEnAprobadaYVigente(): void

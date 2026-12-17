@@ -262,7 +262,7 @@ final class FichNotificacionService
         HTML;
     }
 
-    private function enviar(
+    public function enviar(
         FichFicha $ficha,
         EstadoFicha $estado,
         string $correo,

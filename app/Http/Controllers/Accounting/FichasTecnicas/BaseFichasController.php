@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Accounting\FichasTecnicas;
 
+use App\Exceptions\FichasTecnicas\AgremiacionValidacionException;
 use App\Exceptions\FichasTecnicas\ConflictoProfesionalesException;
 use App\Exceptions\FichasTecnicas\TransicionEstadoInvalidaException;
 use App\Exceptions\FichasTecnicas\VentanaEnvioCerradaException;
@@ -121,6 +122,12 @@ abstract class BaseFichasController extends Controller
                 'success' => false,
                 'message' => $e->getMessage(),
             ] + $e->contexto(), 422);
+        } catch (AgremiacionValidacionException $e) {
+            // Validación de la agremiación: sin correo (422), enlace usado/vencido (410), etc.
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], $e->estadoHttp);
         } catch (TransicionEstadoInvalidaException $e) {
             return response()->json([
                 'success' => false,

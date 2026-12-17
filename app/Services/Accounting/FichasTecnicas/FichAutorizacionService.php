@@ -48,6 +48,8 @@ use Illuminate\Support\Facades\Log;
  *  | rechazar                  | fichas-rechazar       | pendiente autorización ⇒ fichas-autorizar + alcance;  |
  *  |                           |                       | pendiente revisión financiera ⇒ fichas-aprobar        |
  *  | cancelar                  | fichas-cancelar       | creador, o quien tenga fichas-aprobar                 |
+ *  | reenviar_agremiacion      | fichas-aprobar        | o el creador con fichas-enviar (ficha pendiente de    |
+ *  |                           |                       | validación de la agremiación)                         |
  *  | solicitar_modificacion    | fichas-solicitar-modif| ficha visible para el usuario                         |
  *
  * Un autorizador o aprobador no edita borradores ajenos: revisa, no redacta.
@@ -74,6 +76,7 @@ final class FichAutorizacionService
     public const P_APROBAR          = 'fichas-aprobar';
     public const P_RECHAZAR         = 'fichas-rechazar';
     public const P_BANDEJA_VISIBLE  = 'fichas-bandeja-visible';
+
     public const P_PARAMETRIZAR     = 'fichas-parametrizar';
     public const P_PARAM_VISIBLE    = 'fichas-param-visible';
     public const P_CUPS_BUSCAR      = 'fichas-cups-buscar';
@@ -378,7 +381,7 @@ final class FichAutorizacionService
     // ─────────────────────────────────────────────────────────────────────
 
     /**
-     * @param  string  $accion  ver|pdf|crear|editar|enviar|reenviar|autorizar|aprobar|rechazar|cancelar|solicitar_modificacion
+     * @param  string  $accion  ver|pdf|crear|editar|enviar|reenviar|autorizar|aprobar|rechazar|cancelar|solicitar_modificacion|reenviar_agremiacion
      */
     public function puedeActuarSobre(User $user, FichFicha $ficha, string $accion): bool
     {
@@ -395,6 +398,9 @@ final class FichAutorizacionService
             'autorizar' => $this->tienePermiso($user, self::P_AUTORIZAR) && $this->autorizadorCubre($user, $ficha),
             'aprobar'   => $this->tienePermiso($user, self::P_APROBAR),
             'rechazar'  => $this->puedeRechazar($user, $ficha),
+            // Reenviar el enlace a la agremiación: VP Financiera, o el generador con permiso de envío.
+            'reenviar_agremiacion' => $this->tienePermiso($user, self::P_APROBAR)
+                || ($this->tienePermiso($user, self::P_ENVIAR) && ($admin || $creador)),
             'cancelar'  => $this->tienePermiso($user, self::P_CANCELAR)
                 && ($admin || $creador || $this->tienePermiso($user, self::P_APROBAR)),
             'solicitar_modificacion' => $this->tienePermiso($user, self::P_SOLICITAR_MODIF)
@@ -446,6 +452,7 @@ final class FichAutorizacionService
             'aprobar'   => 'No tiene permiso para aprobar fichas técnicas.',
             'rechazar'  => 'No tiene permiso para devolver esta ficha en su etapa actual.',
             'cancelar'  => 'Solo el generador de la ficha o la Vicepresidencia Financiera pueden cancelarla.',
+            'reenviar_agremiacion' => 'Solo la Vicepresidencia Financiera o el generador de la ficha pueden reenviar el enlace a la agremiación.',
             'solicitar_modificacion' => 'No tiene permiso para solicitar la modificación de esta ficha.',
             default     => 'No tiene permiso para realizar esta acción.',
         };

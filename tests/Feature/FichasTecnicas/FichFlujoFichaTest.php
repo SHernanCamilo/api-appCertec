@@ -11,6 +11,7 @@ use App\Exceptions\FichasTecnicas\ConflictoProfesionalesException;
 use App\Exceptions\FichasTecnicas\TransicionEstadoInvalidaException;
 use App\Exceptions\FichasTecnicas\VentanaEnvioCerradaException;
 use App\Models\Accounting\FichasTecnicas\FichFicha;
+use App\Services\Accounting\FichasTecnicas\FichAgremiacionService;
 use App\Services\Accounting\FichasTecnicas\FichConsecutivoService;
 use App\Services\Accounting\FichasTecnicas\FichFichaService;
 use App\Services\Accounting\FichasTecnicas\FichPdfService;
@@ -27,7 +28,7 @@ use Tests\TestCase;
  * (triggers, procedimientos y vistas incluidos).
  *
  *   borrador → pendiente_autorizacion → pendiente_revision_financiera
- *            → aprobada → vigente
+ *            → pendiente_agremiacion → aprobada → vigente
  *
  * Usa DatabaseTransactions para no requerir `migrate:fresh`: el esquema
  * `fich_*` y sus rutinas ya están instalados por las migraciones.
@@ -67,6 +68,11 @@ final class FichFlujoFichaTest extends TestCase
         app('config')->set('database.default', 'mysql');
         DB::purge('mysql');
         DB::reconnect('mysql');
+
+        // La reconexión deja la transacción de DatabaseTransactions en la conexión
+        // anterior: se abre una nueva para que el rollback del tearDown revierta
+        // todo y no queden datos de prueba en jadeonedevs.
+        DB::connection('mysql')->beginTransaction();
 
         // RN-03 se desactiva por defecto: cada prueba del flujo debe ser
         // independiente del día del mes en que se ejecute la suite.
@@ -110,6 +116,8 @@ final class FichFlujoFichaTest extends TestCase
         return (int) DB::table('fich_agremiaciones')->insertGetId([
             'nombre' => 'AGREMIACION TEST '.uniqid(),
             'nit'    => (string) random_int(800000000, 899999999),
+            // Con correo: la aprobación de la VP Financiera exige uno para enviar el enlace de validación.
+            'correo' => 'agremiacion.test@example.com',
             'estado' => true, 'created_at' => now(), 'updated_at' => now(),
         ]);
     }
@@ -169,13 +177,36 @@ final class FichFlujoFichaTest extends TestCase
         return $ficha->refresh();
     }
 
-    /** Recorre el flujo completo hasta dejar la ficha aprobada. */
+    /**
+     * La agremiación acepta desde el enlace público: se emite un enlace nuevo
+     * (el token en claro no se guarda) y se registra la decisión como lo hace la ruta pública.
+     */
+    private function aceptarAgremiacion(FichFicha $ficha): FichFicha
+    {
+        [, $token] = app(FichAgremiacionService::class)->emitir($ficha->refresh(), $this->userId);
+
+        return $this->validacion->registrarDecisionAgremiacion(
+            $token,
+            'aceptar',
+            'Representante de prueba',
+            '123456',
+            null,
+            '127.0.0.1',
+            'PHPUnit'
+        )['ficha'];
+    }
+
+    /**
+     * Recorre el flujo completo hasta dejar la ficha aprobada: enviar → autorizar →
+     * aprobar (VP Financiera, queda pendiente de la agremiación) → agremiación acepta.
+     */
     private function aprobarFicha(FichFicha $ficha): FichFicha
     {
         $this->validacion->enviar($ficha->id, $this->userId);
         $this->validacion->autorizar($ficha->id, $this->userId, 'Autorizado en prueba');
+        $this->validacion->aprobar($ficha->id, $this->userId, 'Aprobado en prueba');
 
-        return $this->validacion->aprobar($ficha->id, $this->userId, 'Aprobado en prueba');
+        return $this->aceptarAgremiacion($ficha);
     }
 
     // ── Creación y contadores ───────────────────────────────────────────
@@ -237,17 +268,22 @@ final class FichFlujoFichaTest extends TestCase
         $this->assertSame($this->userId, $ficha->user_autoriza_id);
         $this->assertNotNull($ficha->fecha_autoriza);
 
+        // La aprobación de la VP Financiera asigna el consecutivo, pero la ficha
+        // queda pendiente de la validación de la agremiación.
         $ficha = $this->validacion->aprobar($ficha->id, $this->userId, 'Aprobado en prueba');
-        $this->assertSame(EstadoFicha::Aprobada->id(), $ficha->id_estado);
+        $this->assertSame(EstadoFicha::PendienteAgremiacion->id(), $ficha->id_estado);
         $this->assertNotNull($ficha->consecutivo);
         $this->assertSame($this->userId, $ficha->user_aprueba_id);
 
-        // Un comentario por cada paso del flujo: envío + autorización + aprobación
-        $this->assertSame(3, $ficha->comentarios()->count());
+        $ficha = $this->aceptarAgremiacion($ficha);
+        $this->assertSame(EstadoFicha::Aprobada->id(), $ficha->id_estado);
 
-        // Bitácora escrita por trigger: creación + 3 cambios de estado
+        // Un comentario por cada paso del flujo: envío + autorización + aprobación + validación agremiación
+        $this->assertSame(4, $ficha->comentarios()->count());
+
+        // Bitácora escrita por trigger: creación + 4 cambios de estado
         $historial = $ficha->historialEstados()->get();
-        $this->assertGreaterThanOrEqual(4, $historial->count());
+        $this->assertGreaterThanOrEqual(5, $historial->count());
     }
 
     /**
@@ -528,10 +564,16 @@ final class FichFlujoFichaTest extends TestCase
         $this->assertSame(EstadoFicha::OsPendienteRevisionFinanciera->id(), $os->id_estado);
 
         $os = $this->validacion->aprobar($os->id, $this->userId, 'ok');
-        $this->assertSame(EstadoFicha::OsAprobada->id(), $os->id_estado);
+        $this->assertSame(EstadoFicha::OsPendienteAgremiacion->id(), $os->id_estado);
         $this->assertStringEndsWith('-2', (string) $os->consecutivo);
 
-        // Al aprobarse, la versión anterior queda enlazada.
+        // Mientras la agremiación no acepte, la versión anterior sigue siendo la vigente.
+        $this->assertNull($ficha->refresh()->reemplazada_por_id);
+
+        $os = $this->aceptarAgremiacion($os);
+        $this->assertSame(EstadoFicha::OsAprobada->id(), $os->id_estado);
+
+        // Al aceptar la agremiación, la versión anterior queda enlazada.
         $ficha->refresh();
         $this->assertSame($os->id, $ficha->reemplazada_por_id);
     }
@@ -573,6 +615,7 @@ final class FichFlujoFichaTest extends TestCase
         $this->validacion->enviar($os->id, $this->userId);
         $this->validacion->autorizar($os->id, $this->userId, 'ok');
         $this->validacion->aprobar($os->id, $this->userId, 'ok');
+        $this->aceptarAgremiacion($os);
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessageMatches('/versión posterior que la reemplaza/u');

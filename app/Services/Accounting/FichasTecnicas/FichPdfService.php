@@ -109,6 +109,8 @@ final class FichPdfService
 
         return [
             'ficha'         => $ficha,
+            // Firma digital de la agremiación (aceptación por enlace); null si aún no acepta.
+            'validacionAgremiacion' => $ficha->validacionAgremiacionAceptada()->first(),
             'detalles'      => $detalles,
             'polizaCuantia' => $this->cuantiaPoliza($ficha->especialidad->descripcion ?? ''),
             'logoEmpresa'   => $this->logoEmpresa($ficha),

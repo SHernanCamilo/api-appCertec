@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\Accounting\FichasTecnicas\FichAgremiacionPublicaController;
 use App\Http\Controllers\Accounting\FichasTecnicas\FichCupsController;
 use App\Http\Controllers\Accounting\FichasTecnicas\FichDashboardController;
 use App\Http\Controllers\Accounting\FichasTecnicas\FichDetalleController;
@@ -21,6 +22,21 @@ use Illuminate\Support\Facades\Route;
  * pantalla era un .php con su propia consulta y control de acceso por
  * comparación de cadenas sobre `$_SESSION['rol']`.
  */
+
+// ── Validación pública de la agremiación (enlace por correo, SIN autenticación) ──
+// Estas rutas se montan dentro del grupo `auth:api` de routes/api.php, por eso se
+// excluye ese middleware aquí. El acceso lo da el token (64 caracteres, solo se
+// guarda su hash). URL: /api/fichas-tecnicas/publico/validacion-agremiacion/{token}
+Route::prefix('publico/validacion-agremiacion')
+    ->withoutMiddleware(['auth:api', 'check.user.active'])
+    ->group(function (): void {
+        Route::get('{token}', [FichAgremiacionPublicaController::class, 'resumen'])
+            ->middleware('throttle:30,1');
+        Route::get('{token}/pdf', [FichAgremiacionPublicaController::class, 'pdf'])
+            ->middleware('throttle:20,1');
+        Route::post('{token}', [FichAgremiacionPublicaController::class, 'decidir'])
+            ->middleware('throttle:10,1');
+    });
 
 // ── Dashboard e indicadores ─────────────────────────────────────────────
 Route::prefix('dashboard')->middleware('check.permission:fichas-ver,fichas-visible,fichas-bandeja-visible')->group(function (): void {
@@ -148,6 +164,11 @@ Route::prefix('fichas')->group(function (): void {
             // Permiso exacto por acción: FichAutorizacionService::garantizar en el controlador.
             ->middleware('check.permission:fichas-enviar,fichas-autorizar,fichas-aprobar,fichas-rechazar');
 
+        // Validación de la agremiación: estado para la UI y reenvío del enlace por correo.
+        Route::get('/agremiacion', [FichValidacionController::class, 'agremiacion'])
+            ->middleware('check.permission:fichas-ver');
+        Route::post('/agremiacion/reenviar', [FichValidacionController::class, 'reenviarAgremiacion'])
+            ->middleware('check.permission:fichas-aprobar,fichas-enviar');
         Route::get('/consecutivo-sugerido', [FichValidacionController::class, 'consecutivoSugerido'])
             ->middleware('check.permission:fichas-aprobar');
 

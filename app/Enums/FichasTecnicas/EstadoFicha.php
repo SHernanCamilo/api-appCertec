@@ -25,6 +25,13 @@ namespace App\Enums\FichasTecnicas;
  *                                                       solicitar modificación ▼
  *                                                                        [nueva OS]
  *
+ * Validación de la agremiación (fase 2): la aprobación de la Vicepresidencia
+ * Financiera asigna el consecutivo y deja la ficha en `pendiente_agremiacion`.
+ * La agremiación recibe un enlace por correo; al aceptar (su firma digital) la
+ * ficha pasa a `aprobada` (y a `vigente` si la vigencia ya arrancó). Si rechaza,
+ * vuelve a `pendiente_autorizacion` conservando el consecutivo. La vigencia
+ * solo empieza a contar desde que la agremiación acepta.
+ *
  * Una ficha vigente NO se edita en sitio: el generador solicita una
  * modificación y el sistema crea una nueva versión (OS) que recorre el flujo
  * completo de nuevo. Así la vigencia y la trazabilidad de la versión anterior
@@ -52,6 +59,10 @@ enum EstadoFicha: string
     case OsAprobada                    = 'os_aprobada';                      // 12
     case OsVigente                     = 'os_vigente';                       // 13
     case OsCancelada                   = 'os_cancelada';                     // 14
+    // ── Validación por la agremiación (enlace público por correo) ───────────
+    // Se añaden al final para no alterar los IDs ya persistidos (1-14).
+    case PendienteAgremiacion          = 'pendiente_agremiacion';            // 15
+    case OsPendienteAgremiacion        = 'os_pendiente_agremiacion';         // 16
 
     /** ID numérico en `fich_estados`. */
     public function id(): int
@@ -72,6 +83,8 @@ enum EstadoFicha: string
             self::OsAprobada                    => 12,
             self::OsVigente                     => 13,
             self::OsCancelada                   => 14,
+            self::PendienteAgremiacion          => 15,
+            self::OsPendienteAgremiacion        => 16,
         };
     }
 
@@ -113,6 +126,8 @@ enum EstadoFicha: string
             self::OsAprobada                    => 'Actualización — Aprobada',
             self::OsVigente                     => 'Actualización — Vigente',
             self::OsCancelada                   => 'Actualización — Cancelada',
+            self::PendienteAgremiacion          => 'Pendiente validación agremiación',
+            self::OsPendienteAgremiacion        => 'Actualización — Pendiente validación agremiación',
         };
     }
 
@@ -126,6 +141,7 @@ enum EstadoFicha: string
             self::Aprobada, self::OsAprobada                                       => '#20c997',
             self::Vigente, self::OsVigente                                         => '#198754',
             self::Cancelada, self::OsCancelada                                     => '#343a40',
+            self::PendienteAgremiacion, self::OsPendienteAgremiacion               => '#fd7e14',
         };
     }
 
@@ -226,8 +242,15 @@ enum EstadoFicha: string
                 self::Cancelada,
             ],
             self::PendienteRevisionFinanciera => [
-                self::Aprobada,
+                self::PendienteAgremiacion,
                 self::CorreccionRequerida,
+                self::Cancelada,
+            ],
+            // La agremiación decide desde el enlace del correo: acepta (firma
+            // digital → aprobada) o rechaza (vuelve a la Dirección Médica).
+            self::PendienteAgremiacion => [
+                self::Aprobada,
+                self::PendienteAutorizacion,
                 self::Cancelada,
             ],
             self::Aprobada => [
@@ -253,8 +276,13 @@ enum EstadoFicha: string
                 self::OsCancelada,
             ],
             self::OsPendienteRevisionFinanciera => [
-                self::OsAprobada,
+                self::OsPendienteAgremiacion,
                 self::OsCorreccionRequerida,
+                self::OsCancelada,
+            ],
+            self::OsPendienteAgremiacion => [
+                self::OsAprobada,
+                self::OsPendienteAutorizacion,
                 self::OsCancelada,
             ],
             self::OsAprobada => [
@@ -287,10 +315,27 @@ enum EstadoFicha: string
             : self::PendienteRevisionFinanciera;
     }
 
-    /** Estado al aprobar (nivel 2 — Vicepresidencia Financiera). */
+    /**
+     * Estado al aprobar (nivel 2 — Vicepresidencia Financiera).
+     *
+     * La aprobación financiera ya no formaliza la ficha: la envía a validación
+     * de la agremiación (enlace por correo).
+     */
     public function estadoAlAprobar(): self
     {
+        return $this->esActualizacion() ? self::OsPendienteAgremiacion : self::PendienteAgremiacion;
+    }
+
+    /** Estado cuando la agremiación acepta (su aceptación es su firma digital). */
+    public function estadoAlValidarAgremiacion(): self
+    {
         return $this->esActualizacion() ? self::OsAprobada : self::Aprobada;
+    }
+
+    /** Estado cuando la agremiación rechaza: vuelve al paso de la Dirección Médica. */
+    public function estadoAlRechazarAgremiacion(): self
+    {
+        return $this->esActualizacion() ? self::OsPendienteAutorizacion : self::PendienteAutorizacion;
     }
 
     /** Estado al rechazar, en cualquiera de los dos niveles. */
@@ -329,6 +374,7 @@ enum EstadoFicha: string
             self::Aprobada                    => self::OsAprobada,
             self::Vigente                     => self::OsVigente,
             self::Cancelada                   => self::OsCancelada,
+            self::PendienteAgremiacion        => self::OsPendienteAgremiacion,
             default                           => $this,
         };
     }
@@ -344,6 +390,7 @@ enum EstadoFicha: string
             self::OsAprobada                    => self::Aprobada,
             self::OsVigente                     => self::Vigente,
             self::OsCancelada                   => self::Cancelada,
+            self::OsPendienteAgremiacion        => self::PendienteAgremiacion,
             default                             => $this,
         };
     }
@@ -371,6 +418,12 @@ enum EstadoFicha: string
     }
 
     /** @return list<self> */
+    public static function pendientesAgremiacion(): array
+    {
+        return [self::PendienteAgremiacion, self::OsPendienteAgremiacion];
+    }
+
+    /** @return list<self> */
     public static function correccionRequerida(): array
     {
         return [self::CorreccionRequerida, self::OsCorreccionRequerida];
@@ -395,7 +448,8 @@ enum EstadoFicha: string
     }
 
     /**
-     * Estados con una instancia de workflow esperando decisión.
+     * Estados con una decisión pendiente en el flujo: autorización, revisión
+     * financiera o validación de la agremiación.
      *
      * @return list<self>
      */
@@ -404,8 +458,10 @@ enum EstadoFicha: string
         return [
             self::PendienteAutorizacion,
             self::PendienteRevisionFinanciera,
+            self::PendienteAgremiacion,
             self::OsPendienteAutorizacion,
             self::OsPendienteRevisionFinanciera,
+            self::OsPendienteAgremiacion,
         ];
     }
 
@@ -451,6 +507,7 @@ enum EstadoFicha: string
             self::OsAprobada,
             self::OsVigente,
             self::OsCancelada,
+            self::OsPendienteAgremiacion,
         ];
     }
 

@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Services\Accounting\FichasTecnicas;
 
 use App\Enums\FichasTecnicas\EstadoFicha;
+use App\Exceptions\FichasTecnicas\AgremiacionValidacionException;
 use App\Exceptions\FichasTecnicas\TransicionEstadoInvalidaException;
 use App\Models\Accounting\FichasTecnicas\FichComentario;
 use App\Models\Accounting\FichasTecnicas\FichFicha;
+use App\Models\Accounting\FichasTecnicas\FichValidacionAgremiacion;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -23,6 +25,12 @@ use RuntimeException;
  *                              │ reenviar                        │ (fecha_ini)
  *                              └──► pendiente_autorizacion       ▼
  *                                                             vigente
+ *
+ * Fase 2: `aprobar` (VP Financiera) ya no deja la ficha en `aprobada`: asigna el
+ * consecutivo y la pasa a `pendiente_agremiacion`, enviando a la agremiación un
+ * enlace público por correo. Cuando la agremiación acepta (su firma digital) la
+ * ficha pasa a `aprobada` (y a `vigente` si la vigencia ya arrancó); si rechaza,
+ * vuelve a `pendiente_autorizacion` conservando su consecutivo.
  *
  * Reemplaza `autorizador/insert_val.php` y `aprobador/insert_aprob.php`.
  *
@@ -46,6 +54,8 @@ final class FichValidacionService
         private readonly FichVentanaEnvioService $ventana,
         private readonly FichWorkflowBridge $workflow,
         private readonly FichAutorizacionService $autorizacion,
+        private readonly FichAgremiacionService $agremiacion,
+        private readonly FichAgremiacionNotificador $notificadorAgremiacion,
     ) {
     }
 
@@ -182,12 +192,20 @@ final class FichValidacionService
 
         $this->garantizarTransicion($origen, $destino);
 
-        $ficha = DB::transaction(function () use ($ficha, $usuarioId, $observacion, $destino, $consecutivoManual): FichFicha {
+        // Sin correo no hay a quién enviar el enlace de validación: se falla (422)
+        // antes de asignar consecutivo o tocar la ficha.
+        $this->agremiacion->correoDestino($ficha);
+
+        /** @var FichValidacionAgremiacion|null $validacion */
+        $validacion = null;
+        $token      = '';
+
+        $ficha = DB::transaction(function () use ($ficha, $usuarioId, $observacion, $destino, $consecutivoManual, &$validacion, &$token): FichFicha {
             $consecutivo = $this->resolverConsecutivo($ficha, $consecutivoManual);
 
             $nota = $observacion !== null && trim($observacion) !== ''
                 ? trim($observacion)
-                : "Ficha aprobada con consecutivo {$consecutivo}";
+                : "Ficha aprobada con consecutivo {$consecutivo}. Pendiente de validación de la agremiación";
 
             $this->auditoria->marcarUsuario($usuarioId, $nota);
 
@@ -204,21 +222,176 @@ final class FichValidacionService
             $this->registrarComentario($ficha, $usuarioId, $destino, $nota);
             $this->auditoria->registrarCambioEstado($ficha->id, $idEstadoAnterior, $destino->id(), $usuarioId, $nota);
 
-            // Cierra el ciclo de vida de la versión que esta ficha reemplaza.
-            $this->enlazarVersionAnterior($ficha, $usuarioId);
+            // Enlace de validación de la agremiación (invalida los anteriores).
+            [$validacion, $token] = $this->agremiacion->emitir($ficha, $usuarioId);
 
             return $ficha->refresh();
         });
 
+        // La instancia de dos pasos del motor se completa con esta aprobación.
         $this->workflow->aprobar($ficha, $usuarioId, $observacion);
-        $this->notificarSinRomper($ficha, $destino, $observacion ?? '');
 
-        // Si la vigencia ya arrancó, la ficha pasa a vigente de inmediato.
-        if ($ficha->vigenciaIniciada()) {
-            $ficha = $this->promoverAVigencia($ficha, $usuarioId);
+        // Best-effort: un fallo de correo no revierte la aprobación (se puede reenviar el enlace).
+        if ($validacion instanceof FichValidacionAgremiacion) {
+            $this->agremiacion->enviarEnlace($ficha, $validacion, $token);
         }
 
+        $this->notificarJuridicaSinRomper($ficha);
+
         return $ficha;
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // Validación de la agremiación (enlace público)
+    // ─────────────────────────────────────────────────────────────────────
+
+    /**
+     * Registra la decisión de la agremiación recibida por el enlace público.
+     *
+     *  - aceptar : la ficha pasa a `aprobada` (y a `vigente` si la vigencia ya
+     *              arrancó). La aceptación es la firma digital de la agremiación.
+     *  - rechazar: vuelve a `pendiente_autorizacion` (Director Médico) con el
+     *              mismo consecutivo; las firmas internas quedan sin efecto y se
+     *              abre un nuevo ciclo en el motor de flujos.
+     *
+     * La fila del enlace y la de la ficha se bloquean (`FOR UPDATE`) para que dos
+     * envíos simultáneos no apliquen la decisión dos veces.
+     *
+     * @param  string  $decision  aceptar|rechazar
+     * @return array{ficha: FichFicha, validacion: FichValidacionAgremiacion}
+     *
+     * @throws AgremiacionValidacionException 404 enlace desconocido, 410 usado/vencido, 422 datos inválidos
+     */
+    public function registrarDecisionAgremiacion(
+        string $token,
+        string $decision,
+        string $nombre,
+        ?string $documento,
+        ?string $observacion,
+        ?string $ip,
+        ?string $userAgent,
+    ): array {
+        if (! in_array($decision, ['aceptar', 'rechazar'], true)) {
+            throw new AgremiacionValidacionException('La decisión debe ser "aceptar" o "rechazar".');
+        }
+
+        $aceptada    = $decision === 'aceptar';
+        $nombre      = trim($nombre);
+        $documento   = $documento !== null && trim($documento) !== '' ? trim($documento) : null;
+        $observacion = $observacion !== null && trim($observacion) !== '' ? trim($observacion) : null;
+
+        if ($nombre === '') {
+            throw new AgremiacionValidacionException('Indique el nombre de la persona que valida la ficha.');
+        }
+
+        if (! $aceptada && $observacion === null) {
+            throw new AgremiacionValidacionException('Debe indicar el motivo del rechazo.');
+        }
+
+        $previa = $this->agremiacion->buscarPorToken($token)
+            ?? throw AgremiacionValidacionException::enlaceInvalido();
+
+        /** @var array{ficha: FichFicha, validacion: FichValidacionAgremiacion, actor: int, nota: string} $r */
+        $r = DB::transaction(function () use ($previa, $aceptada, $nombre, $documento, $observacion, $ip, $userAgent): array {
+            $validacion = FichValidacionAgremiacion::query()->whereKey($previa->id)->lockForUpdate()->firstOrFail();
+            $ficha      = FichFicha::query()->whereKey($validacion->id_ficha)->lockForUpdate()->firstOrFail();
+
+            $this->agremiacion->garantizarVigente($validacion, $ficha);
+
+            $origen  = $ficha->estadoEnum();
+            $destino = $aceptada ? $origen->estadoAlValidarAgremiacion() : $origen->estadoAlRechazarAgremiacion();
+            $this->garantizarTransicion($origen, $destino);
+
+            // La ruta es pública (sin usuario): los registros internos se atribuyen a quien
+            // emitió el enlace; el nombre real del validador queda en el texto y en la validación.
+            $actor = (int) ($validacion->enviado_por ?? $ficha->user_aprueba_id ?? $ficha->id_user_reg);
+
+            $quien = $nombre.($documento !== null ? " (documento {$documento})" : '');
+            $nota  = $aceptada
+                ? "Validada por la agremiación: {$quien}".($observacion !== null ? ". Observación: {$observacion}" : '')
+                : "Rechazada por la agremiación ({$quien}): {$observacion}";
+
+            $validacion->update([
+                'usado_en'            => now(),
+                'decision'            => $aceptada
+                    ? FichValidacionAgremiacion::DECISION_ACEPTADA
+                    : FichValidacionAgremiacion::DECISION_RECHAZADA,
+                'nombre_validador'    => $nombre,
+                'documento_validador' => $documento,
+                'observacion'         => $observacion,
+                'ip'                  => $ip,
+                'user_agent'          => $userAgent !== null ? mb_substr($userAgent, 0, 500) : null,
+            ]);
+
+            $this->auditoria->marcarUsuario($actor, $nota);
+
+            $idEstadoAnterior = (int) $ficha->id_estado;
+
+            $cambios = ['id_estado' => $destino->id()];
+
+            if (! $aceptada) {
+                // Nuevo ciclo desde la Dirección Médica: las firmas internas previas quedan sin efecto.
+                $cambios += [
+                    'fecha_envio_flujo' => now(),
+                    'ciclos_flujo'      => (int) $ficha->ciclos_flujo + 1,
+                    'user_autoriza_id'  => null,
+                    'fecha_autoriza'    => null,
+                    'obs_autoriza'      => null,
+                    'user_aprueba_id'   => null,
+                    'fecha_aprueba'     => null,
+                    'obs_aprueba'       => null,
+                ];
+            }
+
+            $ficha->update($cambios);
+
+            $this->registrarComentario($ficha, $actor, $destino, $nota);
+            $this->auditoria->registrarCambioEstado($ficha->id, $idEstadoAnterior, $destino->id(), $actor, $nota);
+
+            if ($aceptada) {
+                // Solo ahora la ficha reemplaza a la versión anterior (si es una OS).
+                $this->enlazarVersionAnterior($ficha, $actor);
+            }
+
+            return [
+                'ficha'      => $ficha->refresh(),
+                'validacion' => $validacion->refresh(),
+                'actor'      => $actor,
+                'nota'       => $nota,
+            ];
+        });
+
+        /** @var FichFicha $ficha */
+        $ficha      = $r['ficha'];
+        $validacion = $r['validacion'];
+
+        // Traza en el motor de flujos (best-effort).
+        $this->workflow->registrarValidacionAgremiacion(
+            $ficha,
+            $r['actor'],
+            ($aceptada ? 'VALIDACIÓN AGREMIACIÓN' : 'RECHAZO AGREMIACIÓN').": {$r['nota']}"
+        );
+
+        if (! $aceptada) {
+            // Nuevo ciclo en el motor, igual que un reenvío tras corrección.
+            $this->workflow->iniciar($ficha, $r['actor'], $r['nota']);
+        }
+
+        try {
+            $this->notificadorAgremiacion->notificarDecision($ficha->refresh(), $validacion);
+        } catch (\Throwable $e) {
+            Log::channel('daily')->error('Fichas Técnicas: falló la notificación de la decisión de la agremiación', [
+                'id_ficha' => $ficha->id,
+                'error'    => $e->getMessage(),
+            ]);
+        }
+
+        // Si la vigencia ya arrancó, la ficha aceptada pasa a vigente de inmediato.
+        if ($aceptada && $ficha->vigenciaIniciada()) {
+            $ficha = $this->promoverAVigencia($ficha, $r['actor']);
+        }
+
+        return ['ficha' => $ficha->refresh(), 'validacion' => $validacion];
     }
 
     // ─────────────────────────────────────────────────────────────────────
@@ -369,7 +542,14 @@ final class FichValidacionService
      */
     public function consecutivoSugerido(int $idFicha): string
     {
-        return $this->consecutivos->resolverParaFicha(FichFicha::query()->findOrFail($idFicha));
+        $ficha = FichFicha::query()->findOrFail($idFicha);
+
+        // Si la ficha volvió tras el rechazo de la agremiación conserva su consecutivo.
+        if ($ficha->consecutivo !== null && trim((string) $ficha->consecutivo) !== '') {
+            return (string) $ficha->consecutivo;
+        }
+
+        return $this->consecutivos->resolverParaFicha($ficha);
     }
 
     /**
@@ -408,6 +588,11 @@ final class FichValidacionService
                 || in_array($estado, EstadoFicha::pendientesRevisionFinanciera(), true)
             ) && $aut->puedeActuarSobre($user, $ficha, 'rechazar'),
 
+            // Con la ficha pendiente de la agremiación solo ella decide (enlace público):
+            // autorizar/aprobar/rechazar quedan en false; sí se puede reenviar el enlace.
+            'pendiente_agremiacion' => in_array($estado, EstadoFicha::pendientesAgremiacion(), true),
+            'reenviar_agremiacion' => in_array($estado, EstadoFicha::pendientesAgremiacion(), true)
+                && $aut->puedeActuarSobre($user, $ficha, 'reenviar_agremiacion'),
             'solicitar_modificacion' => $ficha->permiteSolicitarModificacion()
                 && $aut->puedeActuarSobre($user, $ficha, 'solicitar_modificacion'),
 
@@ -449,10 +634,17 @@ final class FichValidacionService
 
     private function resolverConsecutivo(FichFicha $ficha, ?string $consecutivoManual): string
     {
-        $manual = $consecutivoManual !== null ? trim($consecutivoManual) : '';
+        $manual   = $consecutivoManual !== null ? trim($consecutivoManual) : '';
+        $vigente  = $ficha->consecutivo !== null ? trim((string) $ficha->consecutivo) : '';
 
         if ($manual === '') {
-            return $this->consecutivos->resolverParaFicha($ficha);
+            // Una ficha que volvió tras el rechazo de la agremiación ya tiene su
+            // consecutivo: se reutiliza, no se genera uno nuevo.
+            return $vigente !== '' ? $vigente : $this->consecutivos->resolverParaFicha($ficha);
+        }
+
+        if ($manual === $vigente) {
+            return $manual;
         }
 
         if (! $this->consecutivos->estaDisponible($manual, $ficha->id)) {
@@ -500,6 +692,24 @@ final class FichValidacionService
             'id_estado'   => $estado->id(),
             'descripcion' => $descripcion,
         ]);
+    }
+
+    /**
+     * Avisa a Jurídica (parametrizable en el paso de la VP Financiera del flujo).
+     * Best-effort: un fallo de correo no revierte la aprobación.
+     */
+    private function notificarJuridicaSinRomper(FichFicha $ficha): void
+    {
+        try {
+            $regla = $this->workflow->reglaNotificarAlAprobar($ficha);
+
+            $this->notificadorAgremiacion->notificarJuridica($ficha, $regla);
+        } catch (\Throwable $e) {
+            Log::channel('daily')->error('Fichas Técnicas: falló la notificación a Jurídica', [
+                'id_ficha' => $ficha->id,
+                'error'    => $e->getMessage(),
+            ]);
+        }
     }
 
     /**

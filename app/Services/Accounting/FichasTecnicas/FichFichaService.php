@@ -775,6 +775,7 @@ final class FichFichaService
             'procesando'      => $query->enProceso(),
             'por-autorizar'   => $query->porAutorizar(),
             'por-aprobar'     => $query->porAprobar(),
+            'por-agremiacion' => $query->pendientesAgremiacion(),
             // La bandeja de devoluciones conserva el nombre histórico para no
             // romper los enlaces del frontend.
             'rechazados',

@@ -95,7 +95,16 @@ class FichasTecnicasWorkflowSeeder extends Seeder
                 'alcance'       => 'empresa',
                 'rechazo'       => true,
                 'contexto'      => 'El VP Financiero revisa la información financiera y contractual. '
-                    .'Al aprobar se asigna el consecutivo oficial y se registran las firmas.',
+                    .'Al aprobar se asigna el consecutivo oficial y la ficha pasa a validación de la agremiación.',
+                // Notificación parametrizable a Jurídica al completar este paso.
+                // WfPaso::evaluarReglas() ignora claves ausentes del contexto de la instancia.
+                'reglas'        => [
+                    'notificar_al_aprobar' => [
+                        'activo'   => true,
+                        'permisos' => ['fichas-juridica'],
+                        'correos'  => [],
+                    ],
+                ],
             ],
         ];
 
@@ -108,6 +117,7 @@ class FichasTecnicasWorkflowSeeder extends Seeder
                 'es_opcional'          => false,
                 'permite_rechazo'      => $p['rechazo'],
                 'requiere_monto'       => false,
+                'reglas'               => $p['reglas'] ?? null,
                 'descripcion_contexto' => $p['contexto'],
                 'estado'               => true,
             ]);

@@ -70,7 +70,7 @@ class FichDashboardController extends BaseFichasController
      *
      * Devuelve solo los 4 contadores clave que necesita la bandeja:
      *   - total            : total de fichas en el alcance del usuario
-     *   - en_proceso       : pendientes_autorizacion + pendientes_financiera
+     *   - en_proceso       : pendientes_autorizacion + pendientes_financiera + pendientes_agremiacion
      *   - aprobadas        : fichas aprobadas (incluye vigentes)
      *   - rechazadas       : fichas en corrección_requerida
      *   - valor_contratado : suma valor contratos aprobados/vigentes

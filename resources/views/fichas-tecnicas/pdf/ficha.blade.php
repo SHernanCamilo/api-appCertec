@@ -397,8 +397,18 @@
 <table>
     <tbody>
         <tr>
-            {{-- Contratista: espacio para firma manuscrita/escaneada --}}
-            <td class="cen firma-espacio" width="25%"></td>
+            {{-- Contratista: firma digital de la agremiación (aceptación por enlace) o espacio para firma manuscrita/escaneada --}}
+            <td class="cen firma-espacio" width="25%">
+                @if (! empty($validacionAgremiacion))
+                    <span class="firma-rubrica">{{ $validacionAgremiacion->nombre_validador }}</span><br>
+                    <span class="firma-nom">{{ $validacionAgremiacion->nombre_validador }}</span><br>
+                    <span class="firma-leyenda">
+                        Validado digitalmente por la agremiación<br>
+                        {{ $ficha->agremiacion->nombre ?? '' }}<br>
+                        {{ $validacionAgremiacion->usado_en?->copy()->timezone('America/Bogota')->format('d/m/Y H:i') }}
+                    </span>
+                @endif
+            </td>
             {{-- Supervisor: quien elabora --}}
             <td class="cen firma-espacio" width="25%"></td>
             {{-- VoBo Contratación (autorizador / Dirección Médica) --}}

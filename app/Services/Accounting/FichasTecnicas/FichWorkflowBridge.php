@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace App\Services\Accounting\FichasTecnicas;
 
 use App\Models\Accounting\FichasTecnicas\FichFicha;
+use App\Models\Workflow\WfAprobacion;
+use App\Models\Workflow\WfDefinicion;
 use App\Models\Workflow\WfInstancia;
 use App\Models\Workflow\WfModulo;
+use App\Models\Workflow\WfPaso;
 use App\Services\Workflow\WorkflowExecutor;
 use App\Services\Workflow\WorkflowNotifier;
 use App\Services\Workflow\WorkflowResolver;
@@ -92,6 +95,107 @@ final class FichWorkflowBridge
     public function aprobar(FichFicha $ficha, int $usuarioId, ?string $observacion): void
     {
         $this->avanzar($ficha, $usuarioId, $observacion ?? 'Ficha aprobada', 'aprobar');
+    }
+
+    /**
+     * Deja constancia de la decisión de la agremiación en la traza del flujo.
+     *
+     * La instancia de la ficha ya está completada (la cerró la aprobación de la
+     * Vicepresidencia Financiera), así que no se puede usar `agregarObservacion`
+     * del motor (usa `id_paso_actual`, nulo en una instancia completada). Se
+     * registra una observación sobre el último paso de la instancia más reciente.
+     * Es best-effort, igual que el resto del puente.
+     */
+    public function registrarValidacionAgremiacion(FichFicha $ficha, int $usuarioId, string $comentario): void
+    {
+        try {
+            $moduloId = $this->moduloId();
+
+            $instancia = $ficha->wf_instancia_id !== null
+                ? WfInstancia::query()->find($ficha->wf_instancia_id)
+                : null;
+
+            if ($instancia === null && $moduloId !== null) {
+                $instancia = WfInstancia::query()
+                    ->where('id_modulo', $moduloId)
+                    ->where('modulo_record_id', $ficha->id)
+                    ->latest('id')
+                    ->first();
+            }
+
+            if ($instancia === null) {
+                return;
+            }
+
+            $idPaso = $instancia->id_paso_actual
+                ?? WfAprobacion::query()->where('id_instancia', $instancia->id)->orderByDesc('id')->value('id_paso')
+                ?? WfPaso::query()->where('id_definicion', $instancia->id_definicion)->orderByDesc('orden')->value('id');
+
+            if ($idPaso === null) {
+                return;
+            }
+
+            WfAprobacion::create([
+                'id_instancia' => $instancia->id,
+                'id_paso'      => $idPaso,
+                'id_user'      => $usuarioId,
+                'accion'       => WfAprobacion::ACCION_OBSERVACION,
+                'comentario'   => $comentario,
+                'fecha_accion' => now(),
+            ]);
+        } catch (\Throwable $e) {
+            $this->registrarFallo('registrarValidacionAgremiacion', $ficha, $e);
+        }
+    }
+
+    /**
+     * Configuración de la notificación a Jurídica al aprobar la Vicepresidencia Financiera.
+     *
+     * Se lee de `wf_pasos.reglas->notificar_al_aprobar` del último paso del flujo
+     * de la ficha (Aprobación VP Financiera). Si la clave no existe, se usa el
+     * valor por defecto de `config('fichas_tecnicas.juridica')`.
+     *
+     * `WfPaso::evaluarReglas()` ignora las claves que no estén en el contexto de
+     * la instancia, por lo que esta clave no afecta la resolución de pasos.
+     *
+     * @return array{activo: bool, permisos: list<string>, correos: list<string>}
+     */
+    public function reglaNotificarAlAprobar(FichFicha $ficha): array
+    {
+        $regla = (array) config('fichas_tecnicas.juridica', []);
+
+        try {
+            $idDefinicion = $ficha->wf_instancia_id !== null
+                ? WfInstancia::query()->whereKey($ficha->wf_instancia_id)->value('id_definicion')
+                : null;
+
+            $idDefinicion ??= WfDefinicion::query()
+                ->where('codigo', FichasTecnicasWorkflowSeeder::FLUJO_ESTANDAR)
+                ->value('id');
+
+            $paso = $idDefinicion === null
+                ? null
+                : WfPaso::query()->where('id_definicion', $idDefinicion)->activos()->orderByDesc('orden')->first();
+
+            $reglas = is_array($paso?->reglas) ? $paso->reglas : [];
+
+            if (isset($reglas['notificar_al_aprobar']) && is_array($reglas['notificar_al_aprobar'])) {
+                $regla = $reglas['notificar_al_aprobar'];
+            }
+        } catch (\Throwable $e) {
+            $this->registrarFallo('reglaNotificarAlAprobar', $ficha, $e);
+        }
+
+        $lista = static fn (mixed $v): array => array_values(array_filter(
+            (array) $v,
+            static fn (mixed $x): bool => is_string($x) && trim($x) !== ''
+        ));
+
+        return [
+            'activo'   => filter_var($regla['activo'] ?? false, FILTER_VALIDATE_BOOLEAN),
+            'permisos' => $lista($regla['permisos'] ?? []),
+            'correos'  => $lista($regla['correos'] ?? []),
+        ];
     }
 
     /** Registra el rechazo y cierra la instancia como rechazada. */

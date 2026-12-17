@@ -253,6 +253,11 @@ final class FichAutorizacionTest extends TestCase
     /** @test */
     public function test_aprobador_aprueba_una_ficha_en_revision_financiera(): void
     {
+        // La aprobación envía el enlace de validación: la agremiación necesita correo
+        // (el cambio se revierte con la transacción de la prueba).
+        DB::table('fich_agremiaciones')->where('id', $this->agremiacionId)
+            ->update(['correo' => 'agremiacion.test@example.com']);
+
         $aprobador = $this->crearUsuario(['FICHAS-APROBADOR']);
         $creador   = $this->crearUsuario(['FICHAS-GENERADOR']);
         $fichaId   = $this->insertarFicha($creador, $this->sucursal2Id, 'pendiente_revision_financiera');
@@ -261,7 +266,8 @@ final class FichAutorizacionTest extends TestCase
             ->postJson(self::BASE."/fichas/{$fichaId}/validar/aprobar")
             ->assertOk();
 
-        $this->assertContains($this->estadoDe($fichaId), ['aprobada', 'vigente']);
+        // Ya no pasa directo a aprobada: queda pendiente de la validación de la agremiación.
+        $this->assertSame('pendiente_agremiacion', $this->estadoDe($fichaId));
     }
 
     /** @test */

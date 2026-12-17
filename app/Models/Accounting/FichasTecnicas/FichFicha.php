@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 /**
@@ -247,6 +248,20 @@ class FichFicha extends Model
         return $this->hasMany(FichHistorialEstado::class, 'id_ficha')->latest();
     }
 
+    /** Enlaces de validación enviados a la agremiación (el más reciente primero). */
+    public function validacionesAgremiacion(): HasMany
+    {
+        return $this->hasMany(FichValidacionAgremiacion::class, 'id_ficha')->orderByDesc('id');
+    }
+
+    /** Última validación ACEPTADA por la agremiación (su firma digital en el PDF). */
+    public function validacionAgremiacionAceptada(): HasOne
+    {
+        return $this->hasOne(FichValidacionAgremiacion::class, 'id_ficha')
+            ->where('decision', FichValidacionAgremiacion::DECISION_ACEPTADA)
+            ->latest('usado_en');
+    }
+
     // ─────────────────────────────────────────────────────────────────────
     // Atributos derivados
     // ─────────────────────────────────────────────────────────────────────
@@ -362,6 +377,12 @@ class FichFicha extends Model
     public function scopePorAprobar(Builder $query): Builder
     {
         return $query->enEstados(EstadoFicha::pendientesRevisionFinanciera());
+    }
+
+    /** Aprobadas por Vicepresidencia Financiera, a la espera de la validación de la agremiación. */
+    public function scopePendientesAgremiacion(Builder $query): Builder
+    {
+        return $query->enEstados(EstadoFicha::pendientesAgremiacion());
     }
 
     /** Devoluciones pendientes de corrección por el generador. */
