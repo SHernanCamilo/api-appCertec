@@ -84,6 +84,7 @@ class FichDashboardController extends BaseFichasController
             return [
                 'total'            => $ind['total'],
                 'en_proceso'       => $ind['en_proceso'],
+                'pendientes_agremiacion' => $ind['pendientes_agremiacion'] ?? 0,
                 'aprobadas'        => $ind['aprobadas'] + $ind['en_vigencia'],
                 'rechazadas'       => $ind['rechazadas'],
                 'proximas_vencer'  => $ind['proximas_vencer'],
