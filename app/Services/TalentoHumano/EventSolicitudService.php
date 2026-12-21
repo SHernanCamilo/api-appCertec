@@ -9,7 +9,9 @@ use App\Models\User;
 use App\Models\Config\ConfigUnidadFuncional;
 use App\Models\TalentoHumano\EventHoraExtra;
 use App\Models\TalentoHumano\EventNovedad;
+use App\Models\Workflow\WfAprobacion;
 use App\Models\Workflow\WfAprobador;
+use App\Models\Workflow\WfPaso;
 use App\Models\Workflow\WfDefinicion;
 use App\Models\Workflow\WfInstancia;
 use App\Models\Workflow\WfModulo;
@@ -649,6 +651,26 @@ class EventSolicitudService
 
         $recordIds = array_keys($accionPorRecord);
 
+        // Mientras un rechazo de aprobación o autorización está devuelto al creador,
+        // solo quien creó el evento lo ve en sus solicitudes.
+        $devueltosAlCreador = EventHoraExtra::query()
+            ->whereIn('id', $recordIds)
+            ->where('estado', EventoEstadoMapper::RECHAZADO)
+            ->whereNotNull('wf_instancia_id')
+            ->get(['id', 'estado', 'wf_instancia_id', 'id_user_reg'])
+            ->filter(fn (EventHoraExtra $evento) => $this->rechazoDevueltoAlCreador($evento))
+            ->reject(fn (EventHoraExtra $evento) => (int) $evento->id_user_reg === $userId)
+            ->pluck('id')
+            ->all();
+
+        if ($devueltosAlCreador) {
+            $recordIds = array_values(array_diff($recordIds, $devueltosAlCreador));
+        }
+
+        if (empty($recordIds)) {
+            return EventHoraExtra::whereRaw('1 = 0')->paginate($filters['per_page'] ?? 50);
+        }
+
         $query = EventHoraExtra::with([
             'empleado:id,nombre,numero_identificacion,id_empresa',
             'novedad:id,codigo,descripcion',
@@ -1048,8 +1070,11 @@ class EventSolicitudService
                 $omitirValidacion
             );
 
+            // El rechazo en Aprobar o Autorizar devuelve el evento a quien lo creó,
+            // en estado Rechazado, para que pueda corregirlo.
+            // El rechazo en Digitalizar finaliza el flujo.
             $solicitud->update([
-                'estado'             => EventoEstadoMapper::desdeInstancia($instancia),
+                'estado'             => EventoEstadoMapper::RECHAZADO,
                 'id_motivo_rechazo'  => $idMotivoRechazo,
                 'coment_aprobador'   => $comentarioAdicional !== '' ? $comentarioAdicional : null,
             ]);
@@ -1065,11 +1090,25 @@ class EventSolicitudService
     {
         $solicitud = EventHoraExtra::findOrFail($id);
 
-        if (!$solicitud->wf_instancia_id) {
-            return ['instancia' => null, 'aprobaciones' => []];
+        $creador = null;
+        if ($solicitud->id_user_reg) {
+            $usuario = \App\Models\User::query()->find($solicitud->id_user_reg);
+            $creador = [
+                'id' => (int) $solicitud->id_user_reg,
+                'nombre' => $usuario?->name ?: ('Usuario ' . $solicitud->id_user_reg),
+                'fecha' => optional($solicitud->fecha_solicitud)->format('Y-m-d H:i:s')
+                    ?? ($solicitud->fecha_solicitud ? (string) $solicitud->fecha_solicitud : null),
+            ];
         }
 
-        return $this->workflowExecutor->obtenerHistorial($solicitud->wf_instancia_id);
+        if (!$solicitud->wf_instancia_id) {
+            return ['instancia' => null, 'aprobaciones' => [], 'creador' => $creador];
+        }
+
+        $historial = $this->workflowExecutor->obtenerHistorial($solicitud->wf_instancia_id);
+        $historial['creador'] = $creador;
+
+        return $historial;
     }
 
     /**
@@ -1123,6 +1162,18 @@ class EventSolicitudService
             $solicitud = EventHoraExtra::findOrFail($id);
             $anular = array_key_exists('estado', $data)
                 && (int) $data['estado'] === EventoEstadoMapper::ANULADO;
+            $corregirRechazo = !$anular && $this->rechazoDevueltoAlCreador($solicitud);
+
+            if (!$anular && !$corregirRechazo && (int) $solicitud->estado !== EventoEstadoMapper::REGISTRADO) {
+                throw new \RuntimeException('Solo se pueden editar solicitudes en estado Registrado o devueltas por rechazo.');
+            }
+
+            if ($corregirRechazo && $userId) {
+                $empresaId = $this->resolverEmpresaId((int) ($data['empleado_id'] ?? $solicitud->id_user_nov));
+                if (!$this->empleadoEnUnidadesResponsable($userId, (int) ($data['empleado_id'] ?? $solicitud->id_user_nov), $empresaId)) {
+                    throw new \RuntimeException('El empleado seleccionado no pertenece a sus unidades funcionales a cargo.');
+                }
+            }
 
             if (!$anular && (array_key_exists('fecha_inicial', $data) || array_key_exists('fecha_final', $data))) {
                 $this->validarDuracionMinima(
@@ -1149,8 +1200,14 @@ class EventSolicitudService
                 'fecha_nov_ini'       => $data['fecha_inicial']     ?? $solicitud->fecha_nov_ini,
                 'fecha_nov_fin'       => $data['fecha_final']       ?? $solicitud->fecha_nov_fin,
                 'coment_solicitante'  => $data['descripcion']       ?? $solicitud->coment_solicitante,
-                'estado'              => array_key_exists('estado', $data) ? (int) $data['estado'] : $solicitud->estado,
+                'estado'              => $anular
+                    ? EventoEstadoMapper::ANULADO
+                    : ($corregirRechazo ? $solicitud->estado : (array_key_exists('estado', $data) ? (int) $data['estado'] : $solicitud->estado)),
             ]);
+
+            if ($corregirRechazo) {
+                $this->reenviarEventoCorregido($solicitud->fresh(), $userId);
+            }
 
             if ($anular && $solicitud->wf_instancia_id && $userId) {
                 $instancia = WfInstancia::find($solicitud->wf_instancia_id);
@@ -1576,10 +1633,138 @@ class EventSolicitudService
         return null;
     }
 
+    /**
+     * El rechazo hecho en Aprobar o Autorizar queda devuelto a quien creó el evento.
+     * El rechazo hecho en Digitalizar cierra el flujo y no se puede corregir.
+     */
+    private function rechazoDevueltoAlCreador(EventHoraExtra $evento): bool
+    {
+        if ((int) $evento->estado !== EventoEstadoMapper::RECHAZADO) {
+            return false;
+        }
+
+        $instancia = $this->resolverInstanciaDeEvento($evento);
+        if (!$instancia || !$instancia->estaRechazado() || !$instancia->pasoActual) {
+            return false;
+        }
+
+        $rol = strtolower((string) $instancia->pasoActual->rol_aprobador);
+        $nombre = strtolower((string) $instancia->pasoActual->nombre_paso);
+
+        if ($rol === 'digitalizador' || str_starts_with($nombre, 'digitalizar')) {
+            return false;
+        }
+
+        return in_array($rol, ['aprobador', 'autorizador'], true)
+            || str_starts_with($nombre, 'aprobar')
+            || str_starts_with($nombre, 'autorizar');
+    }
+
+    /**
+     * Al corregir un evento rechazado, el flujo vuelve a empezar en el primer paso
+     * y recorre de nuevo aprobación, autorización y digitalización.
+     */
+    private function reenviarEventoCorregido(EventHoraExtra $solicitud, ?int $userId): void
+    {
+        $empresaId = $this->resolverEmpresaId((int) $solicitud->id_user_nov);
+        $contexto = $this->construirContextoEvento([
+            'empleado_id'         => $solicitud->id_user_nov,
+            'unidad_funcional_id' => $solicitud->id_unidad_funcional,
+            'novedad_id'          => $solicitud->id_motivo_evento,
+            'empresa_id'          => $empresaId,
+        ], $solicitud->id);
+
+        $validacion = $this->validarParametrizacionEventos($contexto);
+
+        // Si la UF tiene una regla propia sin responsables activos, pero pertenece
+        // a un grupo WF con responsables, el reenvío usa los responsables del grupo.
+        if (!$validacion['ok'] && !empty($contexto['id_grupo'])) {
+            $contextoGrupo = $contexto;
+            $contextoGrupo['modo_parametrizacion_eventos'] = 'grupo';
+            $validacionGrupo = $this->validarParametrizacionEventos($contextoGrupo);
+            if ($validacionGrupo['ok']) {
+                $contexto = $contextoGrupo;
+                $validacion = $validacionGrupo;
+            }
+        }
+
+        $instancia = $this->resolverInstanciaDeEvento($solicitud);
+
+        if ($validacion['ok']) {
+            /** @var WfDefinicion $flujo */
+            $flujo = $validacion['flujo'];
+        } elseif ($instancia?->id_definicion) {
+            $flujo = WfDefinicion::find($instancia->id_definicion);
+        } else {
+            throw new \RuntimeException($validacion['mensaje']);
+        }
+
+        if (!$flujo) {
+            throw new \RuntimeException(self::MSG_UF_NO_PARAMETRIZADA);
+        }
+
+        $primerPaso = WfPaso::query()
+            ->where('id_definicion', $flujo->id)
+            ->where('estado', true)
+            ->orderBy('orden')
+            ->first();
+
+        if (!$primerPaso) {
+            throw new \RuntimeException(self::MSG_UF_NO_PARAMETRIZADA);
+        }
+
+        $solicitanteId = $userId ?: (int) $solicitud->id_user_reg;
+
+        if ($instancia) {
+            $instancia->update([
+                'id_definicion'   => $flujo->id,
+                'id_modulo'       => $flujo->id_modulo,
+                'contexto'        => $contexto,
+                'id_paso_actual'  => $primerPaso->id,
+                'estado'          => WfInstancia::ESTADO_EN_PROGRESO,
+                'fecha_rechazado' => null,
+                'fecha_completado'=> null,
+                'solicitante_id'  => $instancia->solicitante_id ?: $solicitanteId,
+            ]);
+        } else {
+            $instancia = $this->workflowExecutor->iniciarFlujo(
+                $flujo,
+                $solicitanteId,
+                $contexto,
+                $solicitud->consecutivo
+            );
+        }
+
+        WfAprobacion::create([
+            'id_instancia' => $instancia->id,
+            'id_paso'      => $primerPaso->id,
+            'id_user'      => $solicitanteId,
+            'accion'       => WfAprobacion::ACCION_OBSERVACION,
+            'comentario'   => 'Evento corregido por quien lo creó y enviado nuevamente al flujo.',
+            'fecha_accion' => now(),
+        ]);
+
+        $instancia = $instancia->fresh(['pasoActual']);
+        $intervinientes = $this->workflowNotifier->resolverAprobadores($instancia);
+
+        $solicitud->update([
+            'wf_instancia_id'   => $instancia->id,
+            'estado'            => EventoEstadoMapper::desdeInstancia($instancia),
+            'id_user_aprobador' => $this->workflowNotifier->primerEmpleadoIdIntervinientes($intervinientes),
+            'id_motivo_rechazo' => null,
+            'coment_aprobador'  => '',
+            'fecha_aprobacion'  => null,
+            'fecha_autorizacion'=> null,
+        ]);
+
+        $this->workflowNotifier->notificarAprobador($instancia);
+    }
+
     private function enriquecerEventoConIntervinientes(EventHoraExtra $evento): EventHoraExtra
     {
         $evento->paso_actual = null;
         $evento->aprobador_pendiente = null;
+        $evento->puede_corregir = $this->rechazoDevueltoAlCreador($evento);
 
         if (!$evento->wf_instancia_id) {
             return $evento;
