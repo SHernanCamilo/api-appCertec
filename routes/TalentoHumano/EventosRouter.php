@@ -10,6 +10,13 @@ use App\Http\Controllers\TalentoHumano\WfGrupoUfController;
  * Prefijo: /api/talento-humano/eventos
  */
 
+// ─── Reglas configurables de eventos ─────────────────────────────────────────
+Route::get('/parametros/reglas', [\App\Http\Controllers\TalentoHumano\EventoParametroReglaController::class, 'show']);
+Route::put('/parametros/reglas', [\App\Http\Controllers\TalentoHumano\EventoParametroReglaController::class, 'update']);
+
+// ─── Reportería de eventos ───────────────────────────────────────────────────
+Route::get('/reportes', [\App\Http\Controllers\TalentoHumano\EventoReporteController::class, 'index']);
+
 // ─── Solicitudes (event_horas_extra) ─────────────────────────────────────────
 Route::prefix('solicitudes')->group(function () {
     Route::get('/',        [EventSolicitudController::class, 'index']);
