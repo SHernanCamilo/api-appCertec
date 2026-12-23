@@ -9,6 +9,7 @@ use App\Models\Config\ConfigUnidadFuncional;
 use App\Models\Inventory\Ropa\RopaConstante;
 use App\Models\Inventory\Ropa\RopaInventario;
 use App\Models\Inventory\Ropa\RopaInventarioLinea;
+use App\Models\Inventory\Ropa\RopaMovimiento;
 use App\Models\Inventory\Ropa\RopaPrenda;
 use App\Models\Inventory\Ropa\RopaUnidadCupo;
 use App\Models\Sede;
@@ -110,6 +111,257 @@ class RopaInventarioController extends Controller
             'consulta_general' => $general,
             'data' => $filas,
         ]);
+    }
+
+    public function inventarioGeneral(Request $request): JsonResponse
+    {
+        $datos = $this->validarUbicacionPeriodo($request);
+        $user = $this->usuario($request);
+        $general = $this->consultaGeneral($user);
+        $inventarios = RopaInventario::query()
+            ->with([
+                'sucursal:id,nombre',
+                'sede:id,nombre',
+                'unidad:id,codigo,nombre',
+                'unidad.cupoRopa',
+                'lineas' => fn ($q) => $q->where('estado', 1),
+                'lineas.prenda:id,codigo,nombre,regla',
+            ])
+            ->where('estado', 1)
+            ->where('origen', 'jadeone')
+            ->where('id_sucursal', (int) $datos['id_sucursal'])
+            ->where('periodo', $datos['periodo'])
+            ->whereIn('id_unidad_funcional', $this->unidadesVisibles($user)->select('config_unidades_funcionales.id'))
+            ->when(
+                $request->filled('id_sede'),
+                fn ($q) => $q->where('id_sede', (int) $datos['id_sede']),
+                fn ($q) => $q->whereNull('id_sede')
+            )
+            ->get();
+
+        $grupos = [];
+        foreach ($inventarios as $inventario) {
+            $cupo = $inventario->unidad?->cupoRopa;
+            $tieneSede = $inventario->id_sede !== null;
+            $ubicacion = $tieneSede
+                ? ($inventario->sede?->nombre ?: 'Sin sede')
+                : ($inventario->sucursal?->nombre ?: 'Sin sucursal');
+            foreach ($inventario->lineas as $linea) {
+                $prendaId = (int) $linea->id_prenda;
+                $unidadId = (int) $inventario->id_unidad_funcional;
+                if (!isset($grupos[$prendaId])) {
+                    $grupos[$prendaId] = [
+                        'prenda_id' => $prendaId,
+                        'prenda' => $linea->prenda?->nombre ?: 'Sin prenda',
+                        'ubicacion' => $ubicacion,
+                        'ubicacion_tipo' => $tieneSede ? 'sede' : 'sucursal',
+                        'cantidad' => 0,
+                        'fijo_valor' => 0.0,
+                        'unidades' => [],
+                        'detalle' => [],
+                    ];
+                }
+                $fijo = $this->fijo($linea, $cupo);
+                $grupos[$prendaId]['cantidad'] += (int) $linea->cantidad;
+                $grupos[$prendaId]['fijo_valor'] += $fijo;
+                $grupos[$prendaId]['unidades'][$unidadId] = true;
+                if (!isset($grupos[$prendaId]['detalle'][$unidadId])) {
+                    $codigo = $inventario->unidad?->codigo;
+                    $grupos[$prendaId]['detalle'][$unidadId] = [
+                        'unidad' => trim(($codigo ? $codigo . ' — ' : '') . ($inventario->unidad?->nombre ?? '')),
+                        'cantidad' => 0,
+                        'fijo_valor' => 0.0,
+                    ];
+                }
+                $grupos[$prendaId]['detalle'][$unidadId]['cantidad'] += (int) $linea->cantidad;
+                $grupos[$prendaId]['detalle'][$unidadId]['fijo_valor'] += $fijo;
+            }
+        }
+
+        $filas = collect($grupos)
+            ->map(function (array $fila) {
+                $detalle = collect($fila['detalle'])
+                    ->map(function (array $unidad) {
+                        return [
+                            'unidad' => $unidad['unidad'],
+                            'cantidad' => $unidad['cantidad'],
+                            'fijo' => $this->numero($unidad['fijo_valor']),
+                            'faltante' => $this->faltanteTexto($unidad['fijo_valor'], $unidad['cantidad']),
+                        ];
+                    })
+                    ->sortBy('unidad', SORT_NATURAL | SORT_FLAG_CASE)
+                    ->values();
+
+                return [
+                    'prenda_id' => $fila['prenda_id'],
+                    'prenda' => $fila['prenda'],
+                    'ubicacion' => $fila['ubicacion'],
+                    'ubicacion_tipo' => $fila['ubicacion_tipo'],
+                    'cantidad' => $fila['cantidad'],
+                    'fijo' => $this->numero($fila['fijo_valor']),
+                    'faltante' => $this->faltanteTexto($fila['fijo_valor'], $fila['cantidad']),
+                    'unidades' => count($fila['unidades']),
+                    'detalle' => $detalle,
+                ];
+            })
+            ->sortBy('prenda', SORT_NATURAL | SORT_FLAG_CASE)
+            ->values();
+
+        return response()->json([
+            'success' => true,
+            'consulta_general' => $general,
+            'data' => $filas,
+        ]);
+    }
+
+    public function periodos(Request $request): JsonResponse
+    {
+        $datos = $request->validate([
+            'id_sucursal' => 'required|integer',
+            'id_sede' => 'nullable|integer',
+        ], [
+            'id_sucursal.required' => 'Seleccione la sucursal.',
+        ]);
+
+        $user = $this->usuario($request);
+        $periodos = RopaInventario::query()
+            ->where('estado', 1)
+            ->where('origen', 'jadeone')
+            ->whereNotNull('periodo')
+            ->where('id_sucursal', (int) $datos['id_sucursal'])
+            ->whereIn('id_unidad_funcional', $this->unidadesVisibles($user)->select('config_unidades_funcionales.id'))
+            ->when(
+                $request->filled('id_sede'),
+                fn ($q) => $q->where('id_sede', (int) $datos['id_sede']),
+                fn ($q) => $q->whereNull('id_sede')
+            )
+            ->distinct()
+            ->orderBy('periodo')
+            ->pluck('periodo')
+            ->values();
+
+        return response()->json([
+            'success' => true,
+            'primero' => $periodos->first(),
+            'data' => $periodos,
+        ]);
+    }
+
+    public function movimientos(Request $request): JsonResponse
+    {
+        $datos = $this->validarUbicacionPeriodo($request);
+        $inicio = $datos['periodo'] . '-01';
+        $fin = date('Y-m-t', strtotime($inicio));
+        $filas = $this->movimientosVisibles($request)
+            ->with(['prenda:id,nombre', 'unidad:id,codigo,nombre', 'usuario:id,name'])
+            ->where('id_sucursal', (int) $datos['id_sucursal'])
+            ->when(
+                $request->filled('id_sede'),
+                fn ($q) => $q->where('id_sede', (int) $datos['id_sede']),
+                fn ($q) => $q->whereNull('id_sede')
+            )
+            ->whereBetween('fecha', [$inicio, $fin])
+            ->orderByDesc('fecha')
+            ->orderByDesc('id')
+            ->get()
+            ->map(fn (RopaMovimiento $movimiento) => $this->movimientoJson($movimiento));
+
+        return response()->json(['success' => true, 'data' => $filas]);
+    }
+
+    public function crearMovimiento(Request $request): JsonResponse
+    {
+        $nota = trim((string) preg_replace('/\s+/u', ' ', (string) $request->input('observacion', '')));
+        $request->merge(['observacion' => $nota === '' ? null : $nota]);
+        $datos = $request->validate([
+            'tipo' => 'required|in:baja,entrega',
+            'id_sucursal' => 'required|integer',
+            'id_sede' => 'nullable|integer',
+            'id_unidad' => 'required|integer',
+            'id_prenda' => 'required|integer',
+            'cantidad' => 'required|integer|min:1|max:99999',
+            'fecha' => 'required|date_format:Y-m-d',
+            'periodo' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+            'observacion' => 'nullable|string|max:255',
+        ], [
+            'tipo.in' => 'El registro debe ser una baja o una entrega.',
+            'id_sucursal.required' => 'Seleccione la sucursal.',
+            'id_prenda.required' => 'Seleccione la prenda.',
+            'id_unidad.required' => 'Seleccione la unidad funcional.',
+            'cantidad.required' => 'Indique cuántas unidades.',
+            'cantidad.min' => 'La cantidad debe ser al menos 1.',
+            'fecha.required' => 'Indique la fecha.',
+            'periodo.regex' => 'El periodo debe ser año y mes, por ejemplo 2026-11.',
+        ]);
+
+        if (!str_starts_with((string) $datos['fecha'], (string) $datos['periodo'])) {
+            return response()->json([
+                'success' => false,
+                'message' => 'La fecha debe estar dentro del periodo consultado.',
+            ], 422);
+        }
+
+        try {
+            $movimiento = DB::transaction(function () use ($request, $datos) {
+                $unidad = $this->unidadVisible($this->usuario($request), (int) $datos['id_unidad']);
+                if (!$unidad || $unidad->id_sucursal === null) {
+                    throw new InvalidArgumentException('La unidad no tiene sucursal o no está en su alcance.');
+                }
+                if ((int) $unidad->id_sucursal !== (int) $datos['id_sucursal']) {
+                    throw new InvalidArgumentException('La unidad no pertenece a la sucursal.');
+                }
+                if ($unidad->id_sede !== null) {
+                    $sede = Sede::query()->find((int) ($datos['id_sede'] ?? 0));
+                    if (!$sede || (int) $sede->id_Sucursal !== (int) $datos['id_sucursal'] || (int) $unidad->id_sede !== (int) $sede->id) {
+                        throw new InvalidArgumentException('La unidad no pertenece a la sede.');
+                    }
+                } elseif (!empty($datos['id_sede'])) {
+                    throw new InvalidArgumentException('La unidad no tiene sede. El registro queda por sucursal.');
+                }
+
+                $prenda = RopaPrenda::query()->where('estado', 1)->find((int) $datos['id_prenda']);
+                if (!$prenda) {
+                    throw new InvalidArgumentException('La prenda no está vigente.');
+                }
+
+                return RopaMovimiento::query()->create([
+                    'tipo' => $datos['tipo'],
+                    'id_prenda' => $prenda->id,
+                    'id_unidad_funcional' => $unidad->id,
+                    'id_sucursal' => (int) $unidad->id_sucursal,
+                    'id_sede' => $unidad->id_sede !== null ? (int) $unidad->id_sede : null,
+                    'cantidad' => (int) $datos['cantidad'],
+                    'fecha' => $datos['fecha'],
+                    'observacion' => $datos['observacion'] ?? null,
+                    'id_usuario' => $this->usuario($request)->id,
+                ]);
+            });
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            Log::error('Error registrando movimiento de ropa: ' . $e->getMessage());
+
+            return response()->json(['success' => false, 'message' => 'No se pudo guardar el registro.'], 500);
+        }
+
+        $movimiento->load(['prenda:id,nombre', 'unidad:id,codigo,nombre', 'usuario:id,name']);
+
+        return response()->json([
+            'success' => true,
+            'message' => $movimiento->tipo === 'baja' ? 'Baja registrada.' : 'Entrega registrada.',
+            'data' => $this->movimientoJson($movimiento),
+        ]);
+    }
+
+    public function quitarMovimiento(Request $request, int $id): JsonResponse
+    {
+        $movimiento = $this->movimientosVisibles($request)->where('id', $id)->first();
+        if (!$movimiento) {
+            return $this->noEncontrado('El registro no existe o no está en su alcance.');
+        }
+        $movimiento->delete();
+
+        return response()->json(['success' => true, 'message' => 'Registro quitado.']);
     }
 
     private function consultaGeneral(User $user): bool
@@ -482,6 +734,7 @@ class RopaInventarioController extends Controller
                 $cerrado = RopaInventario::create([
                     'consecutivo' => $this->siguienteConsecutivo(),
                     'estado' => 1,
+                    'origen' => 'jadeone',
                     'id_usuario' => $borrador->id_usuario,
                     'id_sucursal' => (int) $datos['id_sucursal'],
                     'id_sede' => $idSede,
@@ -635,6 +888,46 @@ class RopaInventarioController extends Controller
     private function unidadVisible(User $user, int $id): ?ConfigUnidadFuncional
     {
         return $this->unidadesVisibles($user)->where('config_unidades_funcionales.id', $id)->first();
+    }
+
+    private function validarUbicacionPeriodo(Request $request): array
+    {
+        return $request->validate([
+            'id_sucursal' => 'required|integer',
+            'id_sede' => 'nullable|integer',
+            'periodo' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+        ], [
+            'id_sucursal.required' => 'Seleccione la sucursal.',
+            'periodo.required' => 'Indique el periodo.',
+            'periodo.regex' => 'El periodo debe ser año y mes, por ejemplo 2026-11.',
+        ]);
+    }
+
+    private function movimientosVisibles(Request $request): Builder
+    {
+        $user = $this->usuario($request);
+
+        return RopaMovimiento::query()
+            ->whereIn('id_unidad_funcional', $this->unidadesVisibles($user)->select('config_unidades_funcionales.id'));
+    }
+
+    private function movimientoJson(RopaMovimiento $movimiento): array
+    {
+        $unidad = $movimiento->unidad;
+        $nombre = trim(($unidad?->codigo ? $unidad->codigo . ' — ' : '') . ($unidad?->nombre ?? ''));
+
+        return [
+            'id' => $movimiento->id,
+            'tipo' => $movimiento->tipo,
+            'fecha' => $movimiento->fecha?->toDateString(),
+            'prenda_id' => (int) $movimiento->id_prenda,
+            'prenda' => $movimiento->prenda?->nombre ?? '',
+            'cantidad' => (int) $movimiento->cantidad,
+            'unidad_id' => (int) $movimiento->id_unidad_funcional,
+            'unidad' => $nombre,
+            'observacion' => $movimiento->observacion,
+            'usuario' => $movimiento->usuario?->name,
+        ];
     }
 
     private function unidadesVisibles(User $user): Builder

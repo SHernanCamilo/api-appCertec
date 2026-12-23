@@ -19,6 +19,7 @@ class RopaInventario extends Model
     protected $fillable = [
         'consecutivo',
         'estado',
+        'origen',
         'id_usuario',
         'id_sucursal',
         'id_sede',

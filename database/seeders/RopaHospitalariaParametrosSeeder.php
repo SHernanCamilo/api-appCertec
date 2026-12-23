@@ -116,6 +116,7 @@ class RopaHospitalariaParametrosSeeder extends Seeder
         $this->menuToma($grupo);
         $this->menuReportePropio($grupo);
         $this->permisoConsultaSede();
+        $this->permisosInventarioGeneral();
         $this->sembrarCatalogo();
 
         app(SidebarService::class)->invalidateAllSidebarCache();
@@ -292,6 +293,77 @@ class RopaHospitalariaParametrosSeeder extends Seeder
 
         $rol = Rol::query()->where('estado', 1)->where('codigo', 'admin-sedes')->first();
         $rol?->perfiles()->syncWithoutDetaching([$perfil->id]);
+    }
+
+    private function permisosInventarioGeneral(): void
+    {
+        $modulo = Modulo::query()->where('codigo', 'INV-ROPA-REP')->first();
+        if (!$modulo) {
+            return;
+        }
+
+        $general = Permiso::updateOrCreate(
+            ['codigo' => 'inv-ropa-general'],
+            [
+                'id_modulo' => $modulo->id,
+                'nombre' => 'Inventario general',
+                'descripcion' => 'Abre la pestaña Inventario general y consulta el inventario de la sede o sucursal',
+                'tipo' => 'accion',
+                'orden' => 2,
+                'estado' => true,
+            ]
+        );
+
+        $movimiento = Permiso::updateOrCreate(
+            ['codigo' => 'inv-ropa-movimiento'],
+            [
+                'id_modulo' => $modulo->id,
+                'nombre' => 'Entradas y bajas',
+                'descripcion' => 'Muestra los botones Entrada y Baja y permite quitar esos registros',
+                'tipo' => 'boton',
+                'orden' => 3,
+                'estado' => true,
+            ]
+        );
+
+        $perfilGeneral = Perfil::updateOrCreate(
+            ['codigo' => 'INV-ROPA-GEN', 'id_modulo' => $modulo->id],
+            [
+                'nombre' => 'Inventario general',
+                'descripcion' => 'Consulta la pestaña Inventario general',
+                'puede_leer' => 0,
+                'puede_crear' => 0,
+                'puede_editar' => 0,
+                'puede_eliminar' => 0,
+                'estado' => 1,
+            ]
+        );
+        $perfilGeneral->permisos()->syncWithoutDetaching([$general->id]);
+
+        $perfilMovimiento = Perfil::updateOrCreate(
+            ['codigo' => 'INV-ROPA-MOV', 'id_modulo' => $modulo->id],
+            [
+                'nombre' => 'Entradas y bajas',
+                'descripcion' => 'Registra y quita entradas y bajas en Inventario general',
+                'puede_leer' => 0,
+                'puede_crear' => 0,
+                'puede_editar' => 0,
+                'puede_eliminar' => 0,
+                'estado' => 1,
+            ]
+        );
+        $perfilMovimiento->permisos()->syncWithoutDetaching([$movimiento->id]);
+
+        $super = Perfil::query()->where('codigo', 'super-admin')->first();
+        $super?->permisos()->syncWithoutDetaching([$general->id, $movimiento->id]);
+
+        $roles = Rol::query()
+            ->where('estado', 1)
+            ->whereIn('codigo', ['admin-sedes', 'administrador'])
+            ->get();
+        foreach ($roles as $rol) {
+            $rol->perfiles()->syncWithoutDetaching([$perfilGeneral->id, $perfilMovimiento->id]);
+        }
     }
 
     private function sembrarCatalogo(): void

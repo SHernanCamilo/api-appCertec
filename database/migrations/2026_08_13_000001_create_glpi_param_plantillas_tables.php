@@ -56,9 +56,10 @@ return new class extends Migration
                 ->comment('Ej. BAJA TIC');
             $table->timestamps();
 
+            // Índice propio de la FK. No puede ser único: una plantilla repite prioridad.
+            $table->index(['plantilla_id', 'prioridad'], 'idx_glpi_param_ans_prioridad');
             $table->foreign('plantilla_id', 'fk_glpi_param_ans_plt')
                 ->references('id')->on('glpi_param_plantillas')->cascadeOnDelete();
-            $table->unique(['plantilla_id', 'prioridad'], 'uk_glpi_param_ans_prioridad');
         });
 
         Schema::create('glpi_param_plantilla_categorias', function (Blueprint $table): void {

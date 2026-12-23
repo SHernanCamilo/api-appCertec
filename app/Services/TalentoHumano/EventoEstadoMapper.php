@@ -39,7 +39,28 @@ class EventoEstadoMapper
             return self::ANULADO;
         }
 
-        return self::desdeRol(optional($instancia->pasoActual)->rol_aprobador);
+        $rol = optional($instancia->pasoActual)->rol_aprobador;
+
+        // El flujo "Sin aprobación intermedia" empieza en Autorizar.
+        // Ese evento recién creado todavía no fue aprobado por nadie,
+        // así que permanece en Registrado mientras espera la autorización.
+        if ($rol === 'autorizador' && !self::flujoTienePasoAprobacion($instancia)) {
+            return self::REGISTRADO;
+        }
+
+        return self::desdeRol($rol);
+    }
+
+    private static function flujoTienePasoAprobacion(WfInstancia $instancia): bool
+    {
+        return WfPaso::query()
+            ->where('id_definicion', $instancia->id_definicion)
+            ->where('estado', true)
+            ->where(function ($query) {
+                $query->where('rol_aprobador', 'aprobador')
+                    ->orWhere('nombre_paso', 'like', 'Aprobar%');
+            })
+            ->exists();
     }
 
     /**

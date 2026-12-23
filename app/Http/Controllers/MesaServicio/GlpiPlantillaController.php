@@ -320,6 +320,8 @@ class GlpiPlantillaController extends Controller
     {
         $prefijo = $plantilla->prefijo_regla ?: 'TIC';
         $plantilla->ans()->delete();
+        $usadosRegla = [];
+        $usadosSla = [];
 
         foreach ($ans as $fila) {
             $prioridad = $fila['prioridad'];
@@ -332,10 +334,53 @@ class GlpiPlantillaController extends Controller
                 'unidad_asignacion' => $fila['unidad_asignacion'] ?? 'hora',
                 'tiempo_solucion' => $fila['tiempo_solucion'] ?? null,
                 'unidad_solucion' => $fila['unidad_solucion'] ?? 'hora',
-                'nombre_sla_solucion' => trim((string) ($fila['nombre_sla_solucion'] ?? '')) ?: $nombreDefault,
-                'nombre_regla' => trim((string) ($fila['nombre_regla'] ?? '')) ?: $nombreDefault,
+                'nombre_sla_solucion' => $this->nombreAnsUnico(
+                    trim((string) ($fila['nombre_sla_solucion'] ?? '')) ?: $nombreDefault,
+                    $usadosSla
+                ),
+                'nombre_regla' => $this->nombreAnsUnico(
+                    trim((string) ($fila['nombre_regla'] ?? '')) ?: $nombreDefault,
+                    $usadosRegla
+                ),
             ]);
         }
+    }
+
+    /**
+     * Varios ANS pueden compartir prioridad. El nombre tiene que quedar
+     * distinto para que la categoría y el validador apunten a una fila concreta.
+     *
+     * @param  array<string, true>  $usados
+     */
+    private function nombreAnsUnico(string $base, array &$usados): string
+    {
+        $base = mb_substr(trim($base), 0, 150);
+        $normal = GlpiParamPlantilla::normalizarNombreAns($base);
+        if ($normal !== '' && ! isset($usados[$normal])) {
+            $usados[$normal] = true;
+
+            return $base;
+        }
+
+        $raiz = preg_replace('/\s+\d+$/u', '', $base);
+        $raiz = is_string($raiz) && trim($raiz) !== '' ? trim($raiz) : $base;
+
+        for ($n = 2; $n <= 21; $n++) {
+            $sufijo = ' '.$n;
+            $candidato = mb_substr($raiz, 0, 150 - mb_strlen($sufijo)).$sufijo;
+            $clave = GlpiParamPlantilla::normalizarNombreAns($candidato);
+            if (! isset($usados[$clave])) {
+                $usados[$clave] = true;
+
+                return $candidato;
+            }
+        }
+
+        $sufijo = ' '.(count($usados) + 2);
+        $candidato = mb_substr($raiz, 0, 150 - mb_strlen($sufijo)).$sufijo;
+        $usados[GlpiParamPlantilla::normalizarNombreAns($candidato)] = true;
+
+        return $candidato;
     }
 
     private function sincronizarCategorias(GlpiParamPlantilla $plantilla, array $categorias): void

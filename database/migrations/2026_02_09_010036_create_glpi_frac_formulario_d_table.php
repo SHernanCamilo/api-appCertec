@@ -20,7 +20,7 @@ return new class extends Migration
             $table->integer('id_fiel')->nullable()->comment('ID del campo/field');
             $table->string('nombre_usuario_Ticket', 255)->nullable()->comment('Nombre del usuario del ticket');
             $table->boolean('enviado_fracttal')->default(false)->comment('Si fue enviado a Fracttal');
-            $table->string('estado', 50)->nullable()->comment('Estado del formulario');
+            $table->unsignedTinyInteger('estado')->nullable()->comment('0 por enviar, 1 POST rechazado, 2 creada, 3 OT en proceso, 4 cancelada o rechazada');
             $table->string('solicitud_f_id', 100)->nullable()->comment('ID de solicitud en Fracttal');
             $table->timestamps();
             
