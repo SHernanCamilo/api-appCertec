@@ -45,8 +45,9 @@ return [
         'database' => [
             'driver' => 'database',
             'table' => 'cache',
-            'connection' => null,
-            'lock_connection' => null,
+            // Base principal fija: la caché no debe moverse con la empresa activa
+            'connection' => env('CACHE_DB_CONNECTION', 'central'),
+            'lock_connection' => env('CACHE_DB_CONNECTION', 'central'),
         ],
 
         'file' => [

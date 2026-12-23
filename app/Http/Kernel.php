@@ -42,7 +42,28 @@ class Kernel extends HttpKernel
             // \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class,
             \Illuminate\Routing\Middleware\ThrottleRequests::class.':api',
             \Illuminate\Routing\Middleware\SubstituteBindings::class,
+            \App\Http\Middleware\ResolveTenant::class,
         ],
+    ];
+
+    /**
+     * Orden de ejecución. ResolveTenant va justo después de la autenticación: así el usuario
+     * se carga de la base principal y recién después la petición pasa a la base de su empresa.
+     *
+     * @var array<int, class-string>
+     */
+    protected $middlewarePriority = [
+        \Illuminate\Foundation\Http\Middleware\HandlePrecognitiveRequests::class,
+        \Illuminate\Cookie\Middleware\EncryptCookies::class,
+        \Illuminate\Session\Middleware\StartSession::class,
+        \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+        \Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests::class,
+        \App\Http\Middleware\ResolveTenant::class,
+        \Illuminate\Routing\Middleware\ThrottleRequests::class,
+        \Illuminate\Routing\Middleware\ThrottleRequestsWithRedis::class,
+        \Illuminate\Contracts\Session\Middleware\AuthenticatesSessions::class,
+        \Illuminate\Routing\Middleware\SubstituteBindings::class,
+        \Illuminate\Auth\Middleware\Authorize::class,
     ];
 
     /**
@@ -71,5 +92,8 @@ class Kernel extends HttpKernel
         'check.domain' => \App\Http\Middleware\CheckAllowedDomain::class,
         'check.user.active' => \App\Http\Middleware\CheckUserActive::class,
         'check.admin' => \App\Http\Middleware\EnsureAdminRole::class,
+        'superadmin.plataforma' => \App\Http\Middleware\EnsureSuperAdminPlataforma::class,
+        'permiso.plataforma' => \App\Http\Middleware\EnsurePermisoPlataforma::class,
+        'mfa.plataforma' => \App\Http\Middleware\EnsureMfaPlataforma::class,
     ];
 }

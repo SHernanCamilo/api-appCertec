@@ -1,0 +1,35 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * Configuración de la base de control. Estas variables (junto con las
+ * CONTROL_DB_*) son las únicas de arranque que deben quedar en el entorno;
+ * el resto de la configuración por empresa vive en la base de control.
+ */
+return [
+    'conexion' => 'control',
+    'enc_key' => env('CONTROL_ENC_KEY'),
+    'enc_key_previous' => env('CONTROL_ENC_KEY_PREVIOUS'),
+    'cipher' => 'aes-256-gcm',
+    'fallback_env' => (bool) env('CONTROL_FALLBACK_ENV', true),
+    // Interruptor de la multiempresa: apagado, el sistema se comporta como siempre (una sola base).
+    'multiempresa' => (bool) env('MULTIEMPRESA', false),
+    // Copia al control los accesos que se asignen desde Organización > Usuarios (seg_empresa_user)
+    'incorporar_accesos' => (bool) env('CONTROL_INCORPORAR_ACCESOS', true),
+    // Leer de la base de control la configuración de Microsoft, correo y Fabric (con el .env de respaldo)
+    'config_desde_control' => (bool) env('CONTROL_CONFIG_DESDE_CONTROL', false),
+    'empresa_principal' => (int) env('CONTROL_EMPRESA_PRINCIPAL', 1),
+    'empresa_jersalud' => (int) env('CONTROL_EMPRESA_JERSALUD', 2),
+
+    // Verificación en dos pasos (TOTP) del panel Administrador
+    'mfa' => [
+        'requerido' => (bool) env('CONTROL_MFA_REQUERIDO', true),
+        // Minutos que dura la verificación antes de volver a pedir el código
+        'vigencia_minutos' => (int) env('CONTROL_MFA_VIGENCIA_MIN', 60),
+        // Nombre que aparece en la aplicación de autenticación
+        'emisor' => env('CONTROL_MFA_EMISOR', 'Jade One'),
+        'max_intentos' => (int) env('CONTROL_MFA_MAX_INTENTOS', 5),
+        'bloqueo_minutos' => (int) env('CONTROL_MFA_BLOQUEO_MIN', 15),
+    ],
+];

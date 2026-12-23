@@ -16,6 +16,22 @@ return [
             'foreign_key_constraints' => env('DB_FOREIGN_KEYS', true),
         ],
 
+        // Base de datos central de control (configuración y secretos por empresa)
+        'control' => [
+            'driver'         => 'mysql',
+            'host'           => env('CONTROL_DB_HOST', '127.0.0.1'),
+            'port'           => env('CONTROL_DB_PORT', '3306'),
+            'database'       => env('CONTROL_DB_DATABASE'),
+            'username'       => env('CONTROL_DB_USERNAME'),
+            'password'       => env('CONTROL_DB_PASSWORD', ''),
+            'charset'        => 'utf8mb4',
+            'collation'      => 'utf8mb4_unicode_ci',
+            'prefix'         => '',
+            'prefix_indexes' => true,
+            'strict'         => true,
+            'engine'         => 'InnoDB',
+        ],
+
         'mysql' => [
             'driver'      => 'mysql',
             'url'         => env('DATABASE_URL'),
@@ -37,6 +53,25 @@ return [
             ]) : [],
         ],
 
+        // Base principal fija. La caché la usa para no depender de la empresa activa
+        // (la conexión por defecto cambia de base según la empresa de cada petición).
+        'central' => [
+            'driver'      => 'mysql',
+            'url'         => env('DATABASE_URL'),
+            'host'        => env('DB_HOST', '127.0.0.1'),
+            'port'        => env('DB_PORT', '3306'),
+            'database'    => env('DB_DATABASE', 'forge'),
+            'username'    => env('DB_USERNAME', 'forge'),
+            'password'    => env('DB_PASSWORD', ''),
+            'unix_socket' => env('DB_SOCKET', ''),
+            'charset'     => 'utf8mb4',
+            'collation'   => 'utf8mb4_unicode_ci',
+            'prefix'      => '',
+            'prefix_indexes' => true,
+            'strict'      => false,
+            'engine'      => null,
+            'timezone'    => env('DB_TIMEZONE', '-05:00'),
+        ],
         'pgsql' => [
             'driver'         => 'pgsql',
             'url'            => env('DATABASE_URL'),

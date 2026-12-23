@@ -123,7 +123,7 @@ class UserController extends Controller
 
         // Asignar roles (usando la tabla personalizada)
         if ($request->has('roles')) {
-            $user->rolesCustom()->sync($request->roles);
+            $user->sincronizarRolesEnEmpresa((array) $request->roles);
             
             // Invalidar caché del sidebar
             $sidebarService = app(\App\Services\SidebarService::class);
@@ -314,7 +314,7 @@ class UserController extends Controller
 
         // Sincronizar roles (usando la tabla personalizada)
         if ($request->has('roles')) {
-            $user->rolesCustom()->sync($request->roles);
+            $user->sincronizarRolesEnEmpresa((array) $request->roles);
             
             // Invalidar caché del sidebar
             $sidebarService = app(\App\Services\SidebarService::class);

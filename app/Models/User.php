@@ -100,7 +100,49 @@ class User extends Authenticatable implements JWTSubject
      */
     public function rolesCustom()
     {
-        return $this->belongsToMany(Rol::class, 'seg_rol_user', 'user_id', 'rol_id');
+        $relacion = $this->belongsToMany(Rol::class, 'seg_rol_user', 'user_id', 'rol_id');
+
+        // Multiempresa: con una empresa activa solo cuentan los roles globales (id_empresa vacío)
+        // y los de esa empresa. Sin empresa activa (consola, colas, multiempresa apagada) no se filtra.
+        $empresa = self::empresaActiva();
+        if ($empresa !== null) {
+            $relacion->where(function ($q) use ($empresa) {
+                $q->whereNull('seg_roles_custom.id_empresa')->orWhere('seg_roles_custom.id_empresa', $empresa);
+            });
+        }
+
+        return $relacion;
+    }
+
+    /**
+     * Reemplaza los roles del usuario en la empresa activa sin tocar los que tiene en otras empresas.
+     * Usar en lugar de rolesCustom()->sync(): sync calcula los roles actuales sin el filtro de empresa
+     * y quitaría los asignados en otras empresas.
+     *
+     * @param array<int, int|string> $rolIds
+     */
+    public function sincronizarRolesEnEmpresa(array $rolIds): void
+    {
+        $empresa = self::empresaActiva();
+        $conservar = [];
+        if ($empresa !== null) {
+            $conservar = $this->belongsToMany(Rol::class, 'seg_rol_user', 'user_id', 'rol_id')
+                ->whereNotNull('seg_roles_custom.id_empresa')
+                ->where('seg_roles_custom.id_empresa', '!=', $empresa)
+                ->pluck('seg_roles_custom.id')->all();
+        }
+        $this->belongsToMany(Rol::class, 'seg_rol_user', 'user_id', 'rol_id')
+            ->sync(array_values(array_unique(array_merge(array_map('intval', $rolIds), $conservar))));
+    }
+
+    /** Empresa activa de la petición, o null si la multiempresa está apagada o no hay empresa. */
+    private static function empresaActiva(): ?int
+    {
+        if (! config('control.multiempresa') || ! app()->bound(\App\Services\Control\Tenancy\TenantManager::class)) {
+            return null;
+        }
+
+        return app(\App\Services\Control\Tenancy\TenantManager::class)->actual();
     }
 
     /**

@@ -34,11 +34,11 @@ final class DiagnoseBouncesCommand extends Command
 
     public function handle(): int
     {
-        $tenantId     = env('EMAIL_AZURE_TENANT_ID', '');
-        $clientId     = env('EMAIL_AZURE_CLIENT_ID', '');
-        $clientSecret = env('EMAIL_AZURE_CLIENT_SECRET', '');
-        $senderEmail  = env('MICROSOFT_EMAIL', 'notificaciones.apps@medilaser.com.co');
-        $enabled      = env('USE_MICROSOFT_GRAPH', 'false');
+        $tenantId     = config('services.email_azure.tenant_id') ?: env('EMAIL_AZURE_TENANT_ID', '');
+        $clientId     = config('services.email_azure.client_id') ?: env('EMAIL_AZURE_CLIENT_ID', '');
+        $clientSecret = config('services.email_azure.client_secret') ?: env('EMAIL_AZURE_CLIENT_SECRET', '');
+        $senderEmail  = config('services.microsoft_buzon.usuario') ?: env('MICROSOFT_EMAIL', 'notificaciones.apps@medilaser.com.co');
+        $enabled      = config('services.microsoft_buzon.usar_graph') ?? env('USE_MICROSOFT_GRAPH', 'false');
 
         $this->line('Sender  : ' . $senderEmail);
         $this->line('Graph on: ' . var_export($enabled, true));

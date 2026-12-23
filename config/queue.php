@@ -36,6 +36,8 @@ return [
 
         'database' => [
             'driver' => 'database',
+            // Base principal fija: la cola no debe moverse con la empresa activa de la petición
+            'connection' => env('QUEUE_DB_CONNECTION', 'central'),
             'table' => 'jobs',
             'queue' => 'default',
             'retry_after' => 90,
@@ -112,7 +114,7 @@ return [
 
     'failed' => [
         'driver' => env('QUEUE_FAILED_DRIVER', 'database-uuids'),
-        'database' => env('DB_CONNECTION', 'mysql'),
+        'database' => env('QUEUE_DB_CONNECTION', 'central'),
         'table' => 'failed_jobs',
     ],
 

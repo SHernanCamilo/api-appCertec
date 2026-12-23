@@ -115,6 +115,15 @@ class MicrosoftAuthController extends Controller
      */
     private function createAuthResponse($user, $token)
     {
+        // Multiempresa: roles, permisos y menú se leen de la base de la empresa por defecto del usuario
+        $tenants = app(\App\Services\Control\Tenancy\TenantManager::class);
+        if ($tenants->habilitado() && $tenants->actual() === null) {
+            $empresaId = $tenants->resolver((int) $user->id);
+            if ($empresaId !== null) {
+                $tenants->activar($empresaId);
+            }
+        }
+
         // Cargar relaciones necesarias
         $user->load(['rolesCustom.perfiles.permisos', 'empresas', 'sucursal', 'sede']);
         
@@ -133,7 +142,7 @@ class MicrosoftAuthController extends Controller
             'users_grups_count' => count($tenantSync['users_grups']),
         ]);
         
-        return [
+        return $tenants->datosSesion((int) $user->id, true) + [
             'message' => 'Login exitoso con Microsoft',
             'access_token' => $token,
             'token_type' => 'bearer',

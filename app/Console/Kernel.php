@@ -21,7 +21,7 @@ class Kernel extends ConsoleKernel
             ->runInBackground();
 
         // Sincronizar festivos el 1° de cada mes a las 02:00 (+ próximo año)
-        $schedule->command('festivos:sincronizar --next')
+        $schedule->command('tenants:ejecutar', ['festivos:sincronizar --next'])
             ->monthlyOn(1, '02:00')
             ->withoutOverlapping();
 
@@ -70,7 +70,7 @@ class Kernel extends ConsoleKernel
         // Promueve a `vigente` las fichas aprobadas cuya fecha_ini ya llegó.
         // La transición queda auditada en fich_historial_estados, a diferencia
         // del legacy, que solo comparaba fechas en cada consulta.
-        $schedule->command('fichas:actualizar-vigencias')
+        $schedule->command('tenants:ejecutar', ['fichas:actualizar-vigencias'])
             ->dailyAt('00:15')
             ->withoutOverlapping()
             ->appendOutputTo(storage_path('logs/fichas-vigencias.log'));

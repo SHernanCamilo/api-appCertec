@@ -39,6 +39,9 @@ Route::group([
         Route::post('/refresh', [AuthController::class, 'refresh'])->name('refresh');
         Route::post('/me', [AuthController::class, 'me'])->name('me');
         Route::get('/sidebar-modules', [AuthController::class, 'sidebarModules'])->name('sidebar.modules');
+        // Multiempresa: empresas del usuario y cambio de empresa
+        Route::get('/empresas', [AuthController::class, 'empresas'])->name('auth.empresas');
+        Route::post('/empresa/cambiar', [AuthController::class, 'cambiarEmpresa'])->name('auth.empresa.cambiar');
         Route::get('/modulos', [App\Http\Controllers\ModuloController::class, 'getModulosUsuario'])->name('modulos.usuario');
         
         // Rutas de validación (requieren autenticación)
@@ -473,3 +476,8 @@ Route::middleware(['auth:api', 'check.user.active'])->prefix('mesa-servicio/glpi
 if (file_exists(__DIR__ . '/ChatBot/ChatBotRouter.php')) {
     require __DIR__ . '/ChatBot/ChatBotRouter.php';
 }
+
+// Panel de plataforma (base de control) -> routes/Control/ControlRouter.php
+Route::prefix('control')->group(function () {
+    require __DIR__ . '/Control/ControlRouter.php';
+});

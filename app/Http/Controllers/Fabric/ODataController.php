@@ -88,7 +88,7 @@ class ODataController extends Controller
             // Si requiere autenticación, devolver 401 con header WWW-Authenticate
             // Power Query usa este header para iniciar flujo OAuth ("Cuenta de organización")
             if ($authResult['code'] === 'AuthRequired') {
-                $tenantId = env('MICROSOFT_MEDILASER_TENANT_ID', 'common');
+                $tenantId = config('services.microsoft.medilaser_tenant_id') ?: env('MICROSOFT_MEDILASER_TENANT_ID', 'common');
                 return response()->json([
                     'error' => ['code' => 'AuthRequired', 'message' => $authResult['message']],
                 ], 401)->withHeaders([
@@ -1127,9 +1127,9 @@ class ODataController extends Controller
         }
 
         try {
-            $tenantId = env('MICROSOFT_MEDILASER_TENANT_ID', 'common');
-            $clientId = env('MICROSOFT_CLIENT_ID', '');
-            $clientSecret = env('MICROSOFT_CLIENT_SECRET', '');
+            $tenantId = config('services.microsoft.medilaser_tenant_id') ?: env('MICROSOFT_MEDILASER_TENANT_ID', 'common');
+            $clientId = config('services.microsoft.client_id') ?: env('MICROSOFT_CLIENT_ID', '');
+            $clientSecret = config('services.microsoft.client_secret') ?: env('MICROSOFT_CLIENT_SECRET', '');
 
             // ROPC flow: validar credenciales contra Azure AD
             // User-Agent de Windows para que Azure identifique la plataforma correctamente
@@ -1207,7 +1207,7 @@ class ODataController extends Controller
             // El issuer puede ser:
             //   https://sts.windows.net/{tenant_id}/
             //   https://login.microsoftonline.com/{tenant_id}/v2.0
-            $tenantId = env('MICROSOFT_MEDILASER_TENANT_ID', env('AZURE_TENANT_ID', ''));
+            $tenantId = config('services.microsoft.medilaser_tenant_id') ?: env('MICROSOFT_MEDILASER_TENANT_ID', env('AZURE_TENANT_ID', ''));
             $iss = $payload['iss'] ?? '';
             $tid = $payload['tid'] ?? '';
 
@@ -1221,7 +1221,7 @@ class ODataController extends Controller
             }
 
             // Verificar audience (debe ser nuestra app, api://CLIENT_ID o el dominio)
-            $clientId = env('MICROSOFT_CLIENT_ID', '');
+            $clientId = config('services.microsoft.client_id') ?: env('MICROSOFT_CLIENT_ID', '');
             $aud = $payload['aud'] ?? '';
             $validAudiences = [
                 $clientId,

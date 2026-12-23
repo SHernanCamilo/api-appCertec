@@ -9,6 +9,10 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\SidebarService;
 use App\Services\Tenant\UserGrupSyncService;
+use App\Services\Control\Tenancy\TenantException;
+use App\Services\Control\Tenancy\TenantManager;
+use Illuminate\Http\Request;
+use Tymon\JWTAuth\Facades\JWTAuth;
 use Tymon\JWTAuth\JWTGuard;
 use Validator;
 
@@ -165,7 +169,7 @@ class AuthController extends Controller
             $user->load(['rolesCustom.perfiles.permisos', 'empresas', 'sucursal', 'sede']);
             $permisosUnicos = $this->getUserPermissions($user);
 
-            return response()->json([
+            return response()->json(app(TenantManager::class)->datosSesion((int) $user->id) + [
                 'id'                    => $user->id,
                 'name'                  => $user->name,
                 'email'                 => $user->email,
@@ -233,13 +237,25 @@ class AuthController extends Controller
      *
      * @return \Illuminate\Http\JsonResponse
      */
-    protected function respondWithToken($token, bool $syncAzure = true)
+    protected function respondWithToken($token, bool $syncAzure = true, ?int $empresaId = null)
         {
             $guard = auth('api');
             $user = $guard->user();
-
             if (!$guard instanceof JWTGuard || !$user instanceof User) {
                 return response()->json(['message' => 'Unauthorized'], 401);
+            }
+
+            // Multiempresa: los roles, permisos y menú se leen de la base de la empresa activa
+            $tenants = app(TenantManager::class);
+            if ($tenants->habilitado() && $tenants->actual() === null) {
+                try {
+                    $id = $tenants->resolver((int) $user->id, $empresaId ?? $this->empresaDelToken($guard));
+                    if ($id !== null) {
+                        $tenants->activar($id);
+                    }
+                } catch (TenantException $e) {
+                    return response()->json(['message' => $e->getMessage(), 'codigo' => $e->codigo], $e->estado);
+                }
             }
 
             $user->load(['rolesCustom.perfiles.permisos', 'empresas', 'sucursal', 'sede']);
@@ -259,7 +275,7 @@ class AuthController extends Controller
 
             Log::info('✅ Login exitoso', ['user_id' => $user->id, 'email' => $user->email]);
 
-            return response()->json([
+            return response()->json($tenants->datosSesion((int) $user->id, $syncAzure) + [
                 'access_token' => $token,
                 'token_type'   => 'bearer',
                 'expires_in'   => $guard->factory()->getTTL() * 60,
@@ -287,6 +303,75 @@ class AuthController extends Controller
                 ],
             ]);
         }
+
+    /** Empresa indicada en el token (claim emp), si la tiene. */
+    private function empresaDelToken(JWTGuard $guard): ?int
+    {
+        try {
+            $v = $guard->payload()->get('emp');
+            return $v === null ? null : (int) $v;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Empresas a las que puede entrar el usuario y la que tiene activa.
+     */
+    public function empresas()
+    {
+        $tenants = app(TenantManager::class);
+        $user = auth('api')->user();
+
+        return response()->json(['success' => true, 'data' => $tenants->datosSesion((int) $user->id)]);
+    }
+
+    /**
+     * Cambia de empresa: valida el acceso, emite un token nuevo con la empresa elegida y devuelve
+     * la sesión completa (roles, permisos y menú) leída de la base de esa empresa.
+     */
+    public function cambiarEmpresa(Request $request)
+    {
+        $datos = $request->validate(['empresa_id' => ['required', 'integer']]);
+        $user = auth('api')->user();
+        $tenants = app(TenantManager::class);
+        if (! $tenants->habilitado()) {
+            return response()->json(['message' => 'El cambio de empresa no está habilitado.'], 403);
+        }
+
+        try {
+            $id = $tenants->resolver((int) $user->id, (int) $datos['empresa_id']);
+            $tenants->activar($id);
+        } catch (TenantException $e) {
+            return response()->json(['message' => $e->getMessage(), 'codigo' => $e->codigo], $e->estado);
+        }
+
+        $token = JWTAuth::claims(['emp' => $id])->fromUser($user);
+        // tymon/jwt-auth conserva los claims en memoria: se limpian para que ningún otro token del proceso herede la empresa
+        JWTAuth::claims([]);
+        JWTAuth::factory()->emptyClaims();
+        $this->recordarEmpresa($user, $id);
+        Log::info('Cambio de empresa', ['user_id' => $user->id, 'empresa_id' => $id]);
+
+        return $this->respondWithToken($token, false, $id);
+    }
+
+    /** Guarda la última empresa usada, en el control y en el contexto de la base principal. */
+    private function recordarEmpresa(User $user, int $empresaId): void
+    {
+        try {
+            \App\Models\Control\UsuarioContexto::query()->updateOrCreate(
+                ['usuario_id' => $user->id],
+                ['empresa_id' => $empresaId, 'ultima_actualizacion' => now()]
+            );
+            DB::connection('central')->table('seg_usuario_contexto')->updateOrInsert(
+                ['user_id' => $user->id],
+                ['empresa_id' => $empresaId, 'sucursal_id' => null, 'sede_id' => null, 'ultima_actualizacion' => now(), 'updated_at' => now(), 'created_at' => now()]
+            );
+        } catch (\Throwable $e) {
+            Log::warning('No se pudo guardar la última empresa usada', ['clase' => $e::class]);
+        }
+    }
 
     /**
      * Obtiene las sedes disponibles para el usuario según su rol

@@ -337,7 +337,11 @@ HTML;
 
     private function urlRespuesta(string $token): string
     {
-        return rtrim((string) config('app.frontend_url', config('app.url')), '/') . "/turnos/cambio-consentimiento/{$token}";
+        $url = rtrim((string) config('app.frontend_url', config('app.url')), '/') . "/turnos/cambio-consentimiento/{$token}";
+        // Multiempresa: el enlace dice en qué empresa buscar el token (la persona que responde no inicia sesión)
+        $empresa = config('control.multiempresa') ? app(\App\Services\Control\Tenancy\TenantManager::class)->actual() : null;
+
+        return $empresa === null ? $url : $url . '?e=' . $empresa;
     }
 
     /** @return array<int, array{nombre: string, email: ?string}> */
