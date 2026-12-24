@@ -33,6 +33,11 @@ return new class extends Migration
 
     public function up(): void
     {
+        // Primero se valida todo: si algo no cuadra se aborta antes de renombrar o alterar tablas
+        foreach (self::PIVOTES as $tabla => $columnaPersona) {
+            $this->validarPivote($tabla, $columnaPersona);
+        }
+
         $this->reconstruir('humtal_ct_auditoria', 'id_cuadro', '2026_10_01_000001_create_humtal_ct_auditoria_table.php');
         $this->reconstruir('humtal_ct_festivo_regla', 'base', '2026_10_01_000002_create_humtal_ct_festivo_regla_table.php');
         $this->reconstruir('humtal_ct_cambio_turno', 'id_person_origen', '2026_10_02_000002_validaciones_jornada_y_cambio_turno.php');
@@ -83,10 +88,13 @@ return new class extends Migration
             if (! Schema::hasColumn($tabla, 'id_person')) {
                 DB::statement("ALTER TABLE `{$tabla}` ADD COLUMN `id_person` BIGINT UNSIGNED NULL AFTER `id_user`");
             }
-            // Si ya hay un id_person distinto de id_user no se adivina cuál es el correcto: se detiene
-            $distintas = DB::table($tabla)->whereNotNull('id_person')->whereColumn('id_person', '!=', 'id_user')->count();
-            if ($distintas > 0) {
-                throw new RuntimeException("{$tabla}: {$distintas} filas con id_person distinto de id_user. Revíselas a mano antes de migrar.");
+            if ($this->yaEnFormatoNuevo($tabla)) {
+                // Los datos ya usan id_person = persona e id_user = auditor: solo faltan las llaves
+                DB::statement("ALTER TABLE `{$tabla}` MODIFY `id_user` BIGINT UNSIGNED NULL COMMENT 'users.id que realizo la asignacion (auditoria)'");
+                DB::statement("ALTER TABLE `{$tabla}` MODIFY `id_person` BIGINT UNSIGNED NOT NULL");
+                $this->agregarUnicoYLlaves($tabla);
+
+                return;
             }
             DB::statement("UPDATE `{$tabla}` SET `id_person` = `id_user` WHERE `id_person` IS NULL");
             $this->verificarHuerfanos($tabla, 'id_person');
@@ -108,6 +116,57 @@ return new class extends Migration
             DB::statement("ALTER TABLE `{$tabla}` MODIFY `id_person` BIGINT UNSIGNED NOT NULL");
         }
 
+        $this->agregarUnicoYLlaves($tabla);
+    }
+
+    /**
+     * Revisa el pivote sin cambiar nada. Aborta si los datos están a medio camino entre
+     * el formato viejo y el nuevo, o si hay personas o auditores que no existen.
+     */
+    private function validarPivote(string $tabla, string $columnaPersona): void
+    {
+        if (! Schema::hasTable($tabla) || $this->existeFk($tabla, "fk_{$tabla}_person")) {
+            return;
+        }
+        $persona = $columnaPersona === 'id_tercero' && ! Schema::hasColumn($tabla, 'id_person') ? 'id_tercero' : 'id_person';
+        if ($columnaPersona !== 'id_tercero') {
+            if (! Schema::hasColumn($tabla, 'id_person')) {
+                $persona = 'id_user';
+            } elseif (! $this->yaEnFormatoNuevo($tabla)) {
+                $nulos = DB::table($tabla)->whereNull('id_person')->count();
+                $distintas = DB::table($tabla)->whereNotNull('id_person')->whereColumn('id_person', '!=', 'id_user')->count();
+                if ($nulos > 0 && $distintas > 0) {
+                    throw new RuntimeException("{$tabla}: {$distintas} filas con id_person distinto de id_user y {$nulos} sin id_person. Revíselas a mano antes de migrar.");
+                }
+                $persona = $nulos > 0 ? 'id_user' : 'id_person';
+            }
+        }
+        $this->verificarHuerfanos($tabla, $persona);
+        if ($this->yaEnFormatoNuevo($tabla)) {
+            $sinUsuario = DB::table("{$tabla} as t")->leftJoin('users as u', 'u.id', '=', 't.id_user')
+                ->whereNotNull('t.id_user')->whereNull('u.id')->count();
+            if ($sinUsuario > 0) {
+                throw new RuntimeException("{$tabla}.id_user tiene {$sinUsuario} filas con usuarios que no existen. Depure esos registros antes de migrar.");
+            }
+        }
+    }
+
+    /**
+     * ¿El pivote ya guarda la persona en id_person y el auditor en id_user?
+     * Se reconoce porque id_person está completo y en al menos una fila difiere de id_user.
+     */
+    private function yaEnFormatoNuevo(string $tabla): bool
+    {
+        if (! Schema::hasColumn($tabla, 'id_person') || ! Schema::hasColumn($tabla, 'id_user')) {
+            return false;
+        }
+
+        return DB::table($tabla)->whereNull('id_person')->doesntExist()
+            && DB::table($tabla)->whereColumn('id_person', '!=', 'id_user')->exists();
+    }
+
+    private function agregarUnicoYLlaves(string $tabla): void
+    {
         $unico = "uq_{$tabla}_unidad_person";
         if (! $this->existeIndice($tabla, $unico) && ! $this->existeUnicoUnidadPersona($tabla)) {
             DB::statement("ALTER TABLE `{$tabla}` ADD UNIQUE KEY `{$unico}` (`id_unidad_funcional`, `id_person`)");
