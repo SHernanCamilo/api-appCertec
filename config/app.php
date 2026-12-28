@@ -170,6 +170,8 @@ return [
         // App\Providers\BroadcastServiceProvider::class,
         App\Providers\EventServiceProvider::class,
         App\Providers\RouteServiceProvider::class,
+        // Horizon: acceso al panel solo con la regla viewHorizon (ver HorizonServiceProvider)
+        App\Providers\HorizonServiceProvider::class,
     ])->toArray(),
 
     /*

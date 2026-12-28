@@ -183,10 +183,11 @@ class CuadroTurnoPermisoController extends Controller
                 ]
             ]);
         } catch (\Exception $e) {
+            \Log::error('Diagnostico de permisos del cuadro de turnos fallo', ['error' => $e->getMessage()]);
+
             return response()->json([
                 'success' => false,
-                'message' => 'Error: ' . $e->getMessage(),
-                'trace' => $e->getTraceAsString()
+                'message' => 'No se pudo completar el diagnóstico.'
             ], 500);
         }
     }

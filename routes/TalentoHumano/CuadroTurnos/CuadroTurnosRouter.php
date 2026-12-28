@@ -39,7 +39,7 @@ Route::middleware(['auth:api'])->group(function () {
     // PERMISOS DE CUADRO DE TURNOS
     // =========================================================================
     Route::get('cuadro-turno-permisos/usuario-completo/{userId}', [CuadroTurnoPermisoController::class, 'usuarioCompleto']);
-    Route::get('cuadro-turno-permisos/debug', [CuadroTurnoPermisoController::class, 'debug']);
+    Route::get('cuadro-turno-permisos/debug', [CuadroTurnoPermisoController::class, 'debug'])->middleware('check.admin');
     Route::get('cuadro-turno-permisos/usuarios', [CuadroTurnoPermisoController::class, 'listarUsuarios']);
     Route::get('cuadro-turno-permisos/empresas', [CuadroTurnoPermisoController::class, 'listarEmpresas']);
     Route::get('cuadro-turno-permisos/sedes', [CuadroTurnoPermisoController::class, 'listarSedes']);

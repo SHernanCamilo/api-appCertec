@@ -96,6 +96,34 @@ class PersonificarController extends Controller
             ], 403);
         }
 
+        // Una sesión personificada no puede personificar a otra persona (evita encadenar cuentas)
+        try {
+            if (JWTAuth::getPayload(JWTAuth::getToken())->get('personificando')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Finaliza la personificación actual antes de iniciar otra'
+                ], 403);
+            }
+        } catch (\Throwable $e) {
+            // Sin payload legible no hay sesión personificada que bloquear
+        }
+
+        // Los super administradores de la plataforma no se personifican
+        try {
+            $objetivoSuper = \App\Models\Control\Usuario::query()
+                ->whereKey((int) $targetUserId)->where('es_superadmin', true)->exists();
+        } catch (\Throwable $e) {
+            // Falla cerrado: si no se puede confirmar que no es super administrador, no se personifica
+            \Log::error('Personificar: no se pudo consultar la base de control', ['error' => $e->getMessage()]);
+            $objetivoSuper = true;
+        }
+        if ($objetivoSuper) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No se puede personificar a un super administrador de la plataforma'
+            ], 403);
+        }
+
         // No permitir personificar a sí mismo
         if ($currentUser->id == $targetUserId) {
             return response()->json([
@@ -347,22 +375,16 @@ class PersonificarController extends Controller
                 return true;
             }
 
-            // Por ahora, permitir a todos los usuarios autenticados para debug
-            \Log::info('🔧 DEBUG: Permitiendo acceso temporal para debug');
-            return true;
-
-            // TODO: Restaurar verificación de permisos específicos
-            /*
+            // Sin ser administrador solo personifica quien tenga el permiso específico
             $tienePermiso = $user->rolesCustom()
                 ->whereHas('perfiles.modulo.permisos', function ($query) {
                     $query->where('codigo', 'org-personificar')
                           ->where('estado', 1);
                 })
                 ->exists();
-            
+
             \Log::info('🎫 ¿Tiene permiso específico?', ['tiene_permiso' => $tienePermiso]);
             return $tienePermiso;
-            */
         } catch (\Exception $e) {
             \Log::error('❌ Error verificando permisos: ' . $e->getMessage());
             return false;

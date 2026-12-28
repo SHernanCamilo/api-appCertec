@@ -49,6 +49,22 @@ class RouteServiceProvider extends ServiceProvider
             return Limit::perMinute(120)->by('ip:' . $request->ip());
         });
 
+        // Inicio de sesion: frena la adivinacion de contrasenas sin castigar a toda la organizacion.
+        // Por cuenta+IP el cupo es corto (un atacante probando una cuenta); por IP es holgado
+        // porque muchas personas salen por la misma IP publica.
+        RateLimiter::for('login', function (Request $request) {
+            $correo = mb_strtolower(trim((string) $request->input('email', '')));
+
+            return [
+                Limit::perMinute((int) config('control.seguridad.login_por_cuenta', 8))->by('login:' . sha1($correo . '|' . $request->ip())),
+                Limit::perMinute((int) config('control.seguridad.login_por_ip', 100))->by('login-ip:' . $request->ip()),
+            ];
+        });
+
+        RateLimiter::for('microsoft-token', function (Request $request) {
+            return Limit::perMinute((int) config('control.seguridad.microsoft_token_por_ip', 30))->by('ms-token:' . $request->ip());
+        });
+
         $this->routes(function () {
             Route::middleware('api')
                 ->prefix('api')

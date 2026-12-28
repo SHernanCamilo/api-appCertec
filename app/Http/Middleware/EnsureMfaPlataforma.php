@@ -23,6 +23,15 @@ class EnsureMfaPlataforma
 
     public function handle(Request $request, Closure $next): Response
     {
+        // Una sesión personificada nunca entra al panel, aunque la persona personificada sea administradora
+        try {
+            if (auth('api')->check() && auth('api')->payload()->get('personificando')) {
+                return response()->json(['success' => false, 'message' => 'El Administrador no está disponible durante una personificación.'], 403);
+            }
+        } catch (Throwable) {
+            // Sin payload legible se continúa con la verificación normal
+        }
+
         if (! $this->mfa->requerido()) {
             return $next($request);
         }

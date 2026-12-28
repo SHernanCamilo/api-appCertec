@@ -32,4 +32,19 @@ return [
         'max_intentos' => (int) env('CONTROL_MFA_MAX_INTENTOS', 5),
         'bloqueo_minutos' => (int) env('CONTROL_MFA_BLOQUEO_MIN', 15),
     ],
+
+    // Protección general de la API
+    'seguridad' => [
+        // Inicio de sesión: intentos por minuto para una misma cuenta desde una IP, y por IP en total
+        // (toda la organización puede salir por la misma IP pública: el límite por IP es holgado)
+        'login_por_cuenta' => max(1, (int) env('SEGURIDAD_LOGIN_POR_CUENTA', 8)),
+        'login_por_ip' => max(1, (int) env('SEGURIDAD_LOGIN_POR_IP', 100)),
+        // Intercambio del código de Microsoft por token, por minuto y por IP
+        'microsoft_token_por_ip' => max(1, (int) env('SEGURIDAD_MICROSOFT_TOKEN_POR_IP', 30)),
+        // Correos que pueden abrir /horizon (separados por coma). Vacío: nadie.
+        'horizon_correos' => array_values(array_filter(array_map(
+            static fn (string $c): string => mb_strtolower(trim($c)),
+            explode(',', (string) env('HORIZON_CORREOS', ''))
+        ))),
+    ],
 ];

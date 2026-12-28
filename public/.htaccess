@@ -29,7 +29,9 @@
     Header always set Access-Control-Allow-Origin "%{CORS_ORIGIN}e" env=CORS_ORIGIN
     Header always set Access-Control-Allow-Credentials "true" env=CORS_ORIGIN
     Header always set Access-Control-Allow-Methods "GET, POST, PUT, PATCH, DELETE, OPTIONS" env=CORS_ORIGIN
-    Header always set Access-Control-Allow-Headers "Content-Type, Authorization, X-Requested-With, Accept, Origin" env=CORS_ORIGIN
+    # X-Admin-Mfa: prueba de la verificacion en dos pasos del panel Administrador.
+    # Sin ella el navegador bloquea las llamadas al panel despues de verificar el codigo.
+    Header always set Access-Control-Allow-Headers "Content-Type, Authorization, X-Requested-With, Accept, Origin, X-Admin-Mfa" env=CORS_ORIGIN
 </IfModule>
 
 # Compresión gzip — Power Query y Excel soportan Accept-Encoding: gzip

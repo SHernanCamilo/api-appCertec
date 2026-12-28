@@ -25,12 +25,12 @@ Route::group([
     'prefix' => 'auth'
 ], function ($router) {
     // Rutas públicas (sin autenticación)
-    Route::post('/login', [AuthController::class, 'login'])->name('login');
+    Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login')->name('login');
     
     // Rutas de Microsoft OAuth
     Route::get('/microsoft', [App\Http\Controllers\MicrosoftAuthController::class, 'redirectToMicrosoft']);
     Route::get('/microsoft/callback', [App\Http\Controllers\MicrosoftAuthController::class, 'handleMicrosoftCallback']);
-    Route::post('/microsoft/token', [App\Http\Controllers\MicrosoftAuthController::class, 'loginWithCode']);
+    Route::post('/microsoft/token', [App\Http\Controllers\MicrosoftAuthController::class, 'loginWithCode'])->middleware('throttle:microsoft-token');
 
     
     // Rutas protegidas (requieren autenticación)
@@ -45,10 +45,13 @@ Route::group([
         Route::get('/modulos', [App\Http\Controllers\ModuloController::class, 'getModulosUsuario'])->name('modulos.usuario');
         
         // Rutas de validación (requieren autenticación)
-        Route::get('/microsoft/check-config', [App\Http\Controllers\MicrosoftAuthController::class, 'checkConfiguration']);
         Route::post('/microsoft/check-email', [App\Http\Controllers\MicrosoftAuthController::class, 'checkEmail']);
-        Route::get('/microsoft/test-connection', [App\Http\Controllers\MicrosoftAuthController::class, 'testConnection']);
-        Route::get('/microsoft/admin-consent-url', [App\Http\Controllers\MicrosoftAuthController::class, 'getAdminConsentUrl']);    
+        // Diagnostico de la integracion con Microsoft: solo administradores
+        Route::middleware('check.admin')->group(function () {
+            Route::get('/microsoft/check-config', [App\Http\Controllers\MicrosoftAuthController::class, 'checkConfiguration']);
+            Route::get('/microsoft/test-connection', [App\Http\Controllers\MicrosoftAuthController::class, 'testConnection']);
+            Route::get('/microsoft/admin-consent-url', [App\Http\Controllers\MicrosoftAuthController::class, 'getAdminConsentUrl']);
+        });    
     });
 });
 
@@ -103,14 +106,21 @@ Route::middleware(['auth:api', 'check.user.active'])->group(function () {
             });
         });
 
-        Route::apiResource('allowed-domains', App\Http\Controllers\AllowedDomainController::class);
-        Route::post('allowed-domains/check-email', [App\Http\Controllers\AllowedDomainController::class, 'checkEmail']);
-        Route::patch('allowed-domains/{id}/toggle-status', [App\Http\Controllers\AllowedDomainController::class, 'toggleStatus']);
+        // Dominios con permiso de ingreso: solo administradores
+        Route::middleware('check.admin')->group(function () {
+            Route::apiResource('allowed-domains', App\Http\Controllers\AllowedDomainController::class);
+            Route::post('allowed-domains/check-email', [App\Http\Controllers\AllowedDomainController::class, 'checkEmail']);
+            Route::patch('allowed-domains/{id}/toggle-status', [App\Http\Controllers\AllowedDomainController::class, 'toggleStatus']);
+        });
 
         Route::get('empresas-activas', [App\Http\Controllers\EmpresaController::class, 'activas']);
         Route::get('empresas/{id}/logo-base64', [App\Http\Controllers\EmpresaController::class, 'logoBase64']);
-        Route::apiResource('empresas', App\Http\Controllers\EmpresaController::class);
-        Route::patch('empresas/{id}/toggle-estado', [App\Http\Controllers\EmpresaController::class, 'toggleEstado']);
+        Route::apiResource('empresas', App\Http\Controllers\EmpresaController::class)->only(['index', 'show']);
+        // Alta, edicion y baja de empresas: solo administradores
+        Route::middleware('check.admin')->group(function () {
+            Route::apiResource('empresas', App\Http\Controllers\EmpresaController::class)->except(['index', 'show']);
+            Route::patch('empresas/{id}/toggle-estado', [App\Http\Controllers\EmpresaController::class, 'toggleEstado']);
+        });
 
         Route::apiResource('sucursales', App\Http\Controllers\SucursalController::class);
         Route::get('sucursales-por-empresa/{empresaId}', [App\Http\Controllers\SucursalController::class, 'porEmpresa']);
