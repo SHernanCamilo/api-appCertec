@@ -158,6 +158,55 @@ final class EmpresaConfigService
         return $a;
     }
 
+    /**
+     * Copia la aplicación de Azure de una empresa a otra (mismo propósito), secreto incluido.
+     * El secreto se lee y se vuelve a cifrar en el servidor: nunca sale hacia el navegador.
+     */
+    public function copiarAzureApp(int $desdeEmpresaId, int $haciaEmpresaId, string $proposito): EmpresaAzureApp
+    {
+        if ($desdeEmpresaId === $haciaEmpresaId) {
+            throw new \InvalidArgumentException('Elija una empresa distinta como origen.');
+        }
+        $origen = EmpresaAzureApp::query()->where('empresa_id', $desdeEmpresaId)->where('proposito', $proposito)->first();
+        if ($origen === null || $origen->client_id === null || $origen->client_id === '') {
+            throw new \InvalidArgumentException('La empresa de origen no tiene configurada esa aplicación.');
+        }
+
+        $copia = $this->guardarAzureApp($haciaEmpresaId, $proposito, [
+            'tenant_id' => $origen->tenant_id,
+            'client_id' => $origen->client_id,
+            'client_secret' => $origen->client_secret,
+            'redirect_uri' => $origen->redirect_uri,
+            'extra' => $origen->extra,
+            'activo' => true,
+        ]);
+        $this->auditar('copiar_azure_app', 'empresa_azure_app', (int) $copia->id, $haciaEmpresaId, [
+            'proposito' => $proposito,
+            'desde_empresa' => $desdeEmpresaId,
+        ]);
+
+        return $copia;
+    }
+
+    /**
+     * Empresas que tienen configurada una aplicación de Azure de ese propósito (origen para copiar).
+     *
+     * @return list<array{id: int, nombre: string}>
+     */
+    public function empresasConAzureApp(string $proposito, ?int $excepto = null): array
+    {
+        return EmpresaAzureApp::query()
+            ->join('empresas as e', 'e.id', '=', 'empresa_azure_apps.empresa_id')
+            ->where('empresa_azure_apps.proposito', $proposito)
+            ->where('empresa_azure_apps.activo', true)
+            ->whereNotNull('empresa_azure_apps.client_id')
+            ->when($excepto !== null, fn ($q) => $q->where('e.id', '!=', $excepto))
+            ->orderBy('e.nombre')
+            ->get(['e.id', 'e.nombre'])
+            ->map(fn ($r): array => ['id' => (int) $r->id, 'nombre' => (string) $r->nombre])
+            ->values()->all();
+    }
+
     public function guardarConfiguracion(
         ?int $empresaId,
         string $grupo,

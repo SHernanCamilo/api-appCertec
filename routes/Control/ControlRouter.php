@@ -39,6 +39,9 @@ Route::middleware(['auth:api', 'check.user.active'])->group(function () {
         // Estructura de la base propia de la empresa: consultar y preparar (crear tablas y vistas). Solo super administradores
         Route::get('empresas/{id}/estructura', [EmpresasControlController::class, 'estructura'])->whereNumber('id')->middleware('superadmin.plataforma');
         Route::post('empresas/{id}/estructura/preparar', [EmpresasControlController::class, 'prepararEstructura'])->whereNumber('id')->middleware(['superadmin.plataforma', 'throttle:6,1']);
+        // Copiar la aplicación de Azure de otra empresa (el secreto no sale del servidor)
+        Route::get('empresas/{id}/azure/{proposito}/origenes', [EmpresasControlController::class, 'origenesAzure'])->whereNumber('id')->middleware('permiso.plataforma:admin.azure.editar');
+        Route::post('empresas/{id}/azure/{proposito}/copiar', [EmpresasControlController::class, 'copiarAzure'])->whereNumber('id')->middleware('permiso.plataforma:admin.azure.editar');
         Route::put('empresas/{id}/azure/{proposito}', [EmpresasControlController::class, 'guardarAzure'])->whereNumber('id')->middleware('permiso.plataforma:admin.azure.editar');
 
         // Configuración

@@ -79,8 +79,17 @@ final class EstructuraEmpresa
             $pendientes = $origen->table('migrations')->whereNotIn('migration', $registradas)->count();
         }
 
+        // Super administradores de la plataforma y cuántos tienen ya el rol administrador en la base de la empresa
+        $supers = \App\Models\Control\Usuario::query()->where('es_superadmin', true)->where('estado', true)->pluck('id')->all();
+        $conRol = in_array('seg_rol_user', $tablas, true) && $supers !== []
+            ? (int) $destino->table('seg_rol_user as ru')->join('seg_roles_custom as r', 'r.id', '=', 'ru.rol_id')
+                ->where('r.es_admin', 1)->whereIn('ru.user_id', $supers)->distinct()->count('ru.user_id')
+            : 0;
+
         return $base + [
             'conecta' => true,
+            'superadmins' => count($supers),
+            'superadmins_con_rol' => $conRol,
             'tablas' => count($tablas),
             'vistas' => count($vistas),
             'tablas_principal' => count($tablasPrincipal),
@@ -88,7 +97,8 @@ final class EstructuraEmpresa
             'faltan_vistas' => $faltanVistas,
             'migraciones_registradas' => $migracionesEmpresa,
             'migraciones_pendientes' => $pendientes,
-            'lista' => $faltanTablas === [] && $faltanVistas === [],
+            // Lista: tablas y vistas completas y todos los super administradores con rol en la empresa
+            'lista' => $faltanTablas === [] && $faltanVistas === [] && $conRol >= count($supers),
         ];
     }
 

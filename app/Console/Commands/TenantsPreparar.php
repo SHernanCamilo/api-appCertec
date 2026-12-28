@@ -6,7 +6,9 @@ namespace App\Console\Commands;
 
 use App\Models\Control\Empresa;
 use App\Models\Control\EmpresaConexion;
+use App\Models\Control\Usuario;
 use App\Models\Control\UsuarioEmpresa;
+use App\Services\Control\PanelControlService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -16,15 +18,18 @@ use Throwable;
  *  1. vistas de las tablas centrales (users, ent_empresas, ...) que apuntan a la base principal;
  *  2. catálogo de seguridad (roles, perfiles, permisos) y módulos de la empresa, copiados sin pisar nada;
  *  3. rol de Super Administrador para los super administradores con acceso a la empresa.
+ *     Con --dar-acceso-superadmins, antes les da acceso a la empresa a los que no lo tengan
+ *     (base de control y seg_empresa_user de la base principal, como hace el Administrador › Accesos).
  *
  * Simulación por defecto. Exige que la base de la empresa esté en el MISMO servidor que la principal
- * (las vistas leen de ella). No toca la empresa original ni escribe en la base principal.
+ * (las vistas leen de ella). No toca la empresa original.
  */
 class TenantsPreparar extends Command
 {
     protected $signature = 'tenants:preparar {empresa : Id de la empresa}
         {--aplicar : Ejecuta los cambios (sin esta opción solo muestra el plan)}
         {--rol-superadmin=1 : Id del rol de Super Administrador a asignar}
+        {--dar-acceso-superadmins : Da acceso a la empresa a los super administradores de la plataforma que no lo tengan}
         {--confirmado : No pregunta en producción (lo usa el Administrador, que ya pidió la confirmación)}';
 
     protected $description = 'Prepara la base de una empresa: vistas centrales, catálogo de seguridad y super administradores';
@@ -131,6 +136,31 @@ class TenantsPreparar extends Command
 
         // 3) Super administradores con acceso a la empresa
         $rol = (int) $this->option('rol-superadmin');
+        $rolValido = $db->selectOne(
+            "SELECT id FROM {$q($principal)}.`seg_roles_custom` WHERE id = ? AND es_admin = 1 AND (id_empresa IS NULL OR id_empresa = ?)",
+            [$rol, $empresaId]
+        );
+        if ($rolValido === null) {
+            $this->error("El rol {$rol} no existe o no es un rol administrador global. Indique otro con --rol-superadmin.");
+
+            return self::FAILURE;
+        }
+
+        // 3a) Opcional: da acceso a la empresa a los super administradores de la plataforma que no lo tengan.
+        // Solo crea accesos que faltan; no reactiva uno suspendido a propósito.
+        if ($this->option('dar-acceso-superadmins')) {
+            $conAcceso = UsuarioEmpresa::query()->where('empresa_id', $empresaId)->pluck('usuario_id')->all();
+            $nuevos = Usuario::query()->where('es_superadmin', true)->where('estado', true)
+                ->whereNotIn('id', $conAcceso)->pluck('id')->all();
+            if ($aplicar) {
+                $panel = app(PanelControlService::class);
+                foreach ($nuevos as $uid) {
+                    $panel->otorgarAcceso((int) $uid, $empresaId, true, null, null);
+                }
+            }
+            $filas[] = ['acceso', 'super administradores', count($nuevos) . ' sin acceso a la empresa' . ($aplicar ? ' (acceso otorgado)' : '')];
+        }
+
         $supers = UsuarioEmpresa::query()->where('empresa_id', $empresaId)->where('activo', true)
             ->whereHas('usuario', fn ($u) => $u->where('es_superadmin', true)->where('estado', true))->pluck('usuario_id')->all();
         foreach ($supers as $uid) {
@@ -138,7 +168,7 @@ class TenantsPreparar extends Command
                 $db->statement("INSERT IGNORE INTO {$q($tenant)}.`seg_rol_user` (user_id, rol_id, created_at, updated_at) SELECT ?, ?, NOW(), NOW() FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM {$q($tenant)}.`seg_rol_user` WHERE user_id = ? AND rol_id = ?)", [$uid, $rol, $uid, $rol]);
             }
         }
-        $filas[] = ['roles', 'super administradores', count($supers) . ' con acceso a la empresa'];
+        $filas[] = ['roles', 'super administradores', count($supers) . " con acceso a la empresa reciben el rol {$rol}"];
 
         $this->table(['Paso', 'Elemento', 'Detalle'], $filas);
         $this->line($aplicar ? 'Listo.' : 'Simulación terminada. Use --aplicar para ejecutar.');

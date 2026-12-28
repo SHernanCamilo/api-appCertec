@@ -143,6 +143,33 @@ class EmpresasControlController extends ControlController
         return $this->ok($this->panel->detalle($id, $this->actor()));
     }
 
+    /** Empresas desde las que se puede copiar una aplicación de Azure de ese propósito. */
+    public function origenesAzure(Request $request, int $id, string $proposito): JsonResponse
+    {
+        if (! in_array($proposito, self::PROPOSITOS, true)) {
+            return $this->error('Propósito de Azure no válido.', 404);
+        }
+
+        return $this->ok($this->config->empresasConAzureApp($proposito, $id));
+    }
+
+    /** Copia la aplicación de Azure de otra empresa (por ejemplo, Medilaser) a esta. */
+    public function copiarAzure(Request $request, int $id, string $proposito): JsonResponse
+    {
+        if (! in_array($proposito, self::PROPOSITOS, true)) {
+            return $this->error('Propósito de Azure no válido.', 404);
+        }
+        $this->panel->detalle($id, $this->actor()); // 404 si no existe
+        $d = $request->validate(['desde' => ['required', 'integer', 'min:1']]);
+        try {
+            $this->config->copiarAzureApp((int) $d['desde'], $id, $proposito);
+        } catch (InvalidArgumentException $e) {
+            return $this->error($e->getMessage());
+        }
+
+        return $this->ok($this->panel->detalle($id, $this->actor()));
+    }
+
     public function configuracionGlobal(): JsonResponse
     {
         return $this->ok($this->panel->configuraciones(null));

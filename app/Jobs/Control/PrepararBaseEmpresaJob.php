@@ -39,10 +39,15 @@ class PrepararBaseEmpresaJob implements ShouldQueue
 
         $salida = '';
         $ok = true;
-        foreach (['tenants:crear-estructura', 'tenants:preparar'] as $comando) {
+        $pasos = [
+            'tenants:crear-estructura' => [],
+            // Los super administradores de la plataforma quedan con acceso a la empresa y rol de Super Administrador
+            'tenants:preparar' => ['--dar-acceso-superadmins' => true],
+        ];
+        foreach ($pasos as $comando => $extra) {
             $buffer = new BufferedOutput();
             try {
-                $codigo = Artisan::call($comando, ['empresa' => $this->empresaId, '--aplicar' => true, '--confirmado' => true], $buffer);
+                $codigo = Artisan::call($comando, ['empresa' => $this->empresaId, '--aplicar' => true, '--confirmado' => true] + $extra, $buffer);
             } catch (Throwable $e) {
                 Log::error('Preparar base de empresa: fallo el comando', ['comando' => $comando, 'empresa' => $this->empresaId, 'error' => $e->getMessage()]);
                 $codigo = 1;
