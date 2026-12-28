@@ -101,6 +101,15 @@ class RutasSensiblesTest extends TestCase
         $this->assertContains('throttle:microsoft-token', $this->middlewareDe('POST', 'api/auth/microsoft/token'));
     }
 
+    public function test_preparar_la_base_de_una_empresa_es_solo_de_super_administradores(): void
+    {
+        foreach ([['GET', 'api/control/empresas/{id}/estructura'], ['POST', 'api/control/empresas/{id}/estructura/preparar']] as [$metodo, $uri]) {
+            $mw = $this->middlewareDe($metodo, $uri);
+            $this->assertTrue($this->exige($mw, 'superadmin.plataforma', \App\Http\Middleware\EnsureSuperAdminPlataforma::class), "{$metodo} {$uri} debe exigir super administrador");
+            $this->assertTrue($this->exige($mw, 'mfa.plataforma', EnsureMfaPlataforma::class), "{$metodo} {$uri} debe exigir MFA");
+        }
+    }
+
     public function test_horizon_no_se_abre_por_estar_en_entorno_local(): void
     {
         $this->app['env'] = 'local';

@@ -36,6 +36,9 @@ Route::middleware(['auth:api', 'check.user.active'])->group(function () {
         Route::put('empresas/{id}', [EmpresasControlController::class, 'update'])->whereNumber('id')->middleware('permiso.plataforma:admin.empresas.editar');
         Route::put('empresas/{id}/conexion', [EmpresasControlController::class, 'guardarConexion'])->whereNumber('id')->middleware('permiso.plataforma:admin.conexiones.editar');
         Route::post('empresas/{id}/conexion/probar', [EmpresasControlController::class, 'probarConexion'])->whereNumber('id')->middleware('permiso.plataforma:admin.conexiones.editar');
+        // Estructura de la base propia de la empresa: consultar y preparar (crear tablas y vistas). Solo super administradores
+        Route::get('empresas/{id}/estructura', [EmpresasControlController::class, 'estructura'])->whereNumber('id')->middleware('superadmin.plataforma');
+        Route::post('empresas/{id}/estructura/preparar', [EmpresasControlController::class, 'prepararEstructura'])->whereNumber('id')->middleware(['superadmin.plataforma', 'throttle:6,1']);
         Route::put('empresas/{id}/azure/{proposito}', [EmpresasControlController::class, 'guardarAzure'])->whereNumber('id')->middleware('permiso.plataforma:admin.azure.editar');
 
         // Configuración

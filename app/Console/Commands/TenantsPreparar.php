@@ -24,7 +24,8 @@ class TenantsPreparar extends Command
 {
     protected $signature = 'tenants:preparar {empresa : Id de la empresa}
         {--aplicar : Ejecuta los cambios (sin esta opción solo muestra el plan)}
-        {--rol-superadmin=1 : Id del rol de Super Administrador a asignar}';
+        {--rol-superadmin=1 : Id del rol de Super Administrador a asignar}
+        {--confirmado : No pregunta en producción (lo usa el Administrador, que ya pidió la confirmación)}';
 
     protected $description = 'Prepara la base de una empresa: vistas centrales, catálogo de seguridad y super administradores';
 
@@ -53,7 +54,7 @@ class TenantsPreparar extends Command
         $aplicar = (bool) $this->option('aplicar');
         $empresaId = (int) $this->argument('empresa');
 
-        if ($aplicar && app()->environment('production') && ! $this->confirm('Entorno production: ¿aplicar los cambios en la base de la empresa?')) {
+        if ($aplicar && app()->environment('production') && ! $this->option('confirmado') && ! $this->confirm('Entorno production: ¿aplicar los cambios en la base de la empresa?')) {
             $this->warn('Cancelado. No se cambió nada.');
 
             return self::FAILURE;

@@ -33,6 +33,10 @@ return [
         'bloqueo_minutos' => (int) env('CONTROL_MFA_BLOQUEO_MIN', 15),
     ],
 
+    // Preparar la base de una empresa desde el Administrador: en la cola (necesita un trabajador activo)
+    // o dentro de la petición (false: útil si el servidor no tiene trabajador de colas)
+    'estructura_en_cola' => (bool) env('CONTROL_ESTRUCTURA_EN_COLA', true),
+
     // Protección general de la API
     'seguridad' => [
         // Inicio de sesión: intentos por minuto para una misma cuenta desde una IP, y por IP en total

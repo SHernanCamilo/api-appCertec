@@ -30,7 +30,8 @@ use Throwable;
 class TenantsCrearEstructura extends Command
 {
     protected $signature = 'tenants:crear-estructura {empresa : Id de la empresa}
-        {--aplicar : Crea las tablas (sin esta opción solo muestra el plan)}';
+        {--aplicar : Crea las tablas (sin esta opción solo muestra el plan)}
+        {--confirmado : No pregunta en producción (lo usa el Administrador, que ya pidió la confirmación)}';
 
     protected $description = 'Crea en la base de una empresa las tablas de la base principal, sin datos';
 
@@ -45,7 +46,7 @@ class TenantsCrearEstructura extends Command
         $aplicar = (bool) $this->option('aplicar');
         $empresaId = (int) $this->argument('empresa');
 
-        if ($aplicar && app()->environment('production') && ! $this->confirm('Entorno production: ¿crear las tablas en la base de la empresa?')) {
+        if ($aplicar && app()->environment('production') && ! $this->option('confirmado') && ! $this->confirm('Entorno production: ¿crear las tablas en la base de la empresa?')) {
             $this->warn('Cancelado. No se cambió nada.');
 
             return self::FAILURE;

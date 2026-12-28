@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Control;
 use App\Models\Control\EmpresaAzureApp;
 use App\Services\Control\EmpresaConfigService;
 use App\Services\Control\PanelControlService;
+use App\Services\Control\Tenancy\EstructuraEmpresa;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -93,6 +94,26 @@ class EmpresasControlController extends ControlController
         $this->config->guardarConexion($id, $d);
 
         return $this->ok($this->panel->detalle($id, $this->actor()));
+    }
+
+    /** Tablas, vistas y migraciones de la base propia de la empresa, y el último trabajo de preparación. */
+    public function estructura(int $id, EstructuraEmpresa $estructura): JsonResponse
+    {
+        try {
+            return $this->ok($estructura->estado($id));
+        } catch (InvalidArgumentException $e) {
+            return $this->error($e->getMessage());
+        }
+    }
+
+    /** Crea en la base de la empresa las tablas que faltan y las vistas centrales (no borra nada). */
+    public function prepararEstructura(int $id, EstructuraEmpresa $estructura): JsonResponse
+    {
+        try {
+            return $this->ok($estructura->solicitar($id, (int) $this->actor()), 202);
+        } catch (InvalidArgumentException $e) {
+            return $this->error($e->getMessage());
+        }
     }
 
     public function probarConexion(int $id): JsonResponse
