@@ -33,6 +33,10 @@ return [
         'bloqueo_minutos' => (int) env('CONTROL_MFA_BLOQUEO_MIN', 15),
     ],
 
+    // Identidad única por persona en el control: asigna el id de los usuarios nuevos y mantiene
+    // iguales correo, contraseña y cuenta Microsoft. Por defecto se enciende con la multiempresa.
+    'identidad_central' => (bool) env('CONTROL_IDENTIDAD_CENTRAL', env('MULTIEMPRESA', false)),
+
     // Preparar la base de una empresa desde el Administrador: en la cola (necesita un trabajador activo)
     // o dentro de la petición (false: útil si el servidor no tiene trabajador de colas)
     'estructura_en_cola' => (bool) env('CONTROL_ESTRUCTURA_EN_COLA', true),

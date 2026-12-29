@@ -238,8 +238,14 @@ class MicrosoftAuthController extends Controller
                 ], 403);
             }
 
-            // Buscar usuario existente (NO crear automáticamente)
-            $user = User::where('microsoft_id', $microsoftUser->getId())
+            // Buscar usuario existente (NO crear automáticamente).
+            // Identidad central: la persona se busca en el control y entra con su usuario de la empresa.
+            try {
+                $user = app(\App\Services\Control\Identidad\InicioSesion::class)->conMicrosoft((string) $microsoftUser->getId(), (string) $email);
+            } catch (\App\Services\Control\Identidad\InicioSesionException $e) {
+                return response()->json(['message' => $e->getMessage(), 'error' => $e->getMessage(), 'codigo' => $e->codigo], $e->estado);
+            }
+            $user ??= User::where('microsoft_id', $microsoftUser->getId())
                 ->orWhere('email', $email)
                 ->first();
 
@@ -484,8 +490,14 @@ class MicrosoftAuthController extends Controller
                 ], 403);
             }
 
-            // Buscar usuario existente (NO crear automáticamente)
-            $user = User::where('microsoft_id', $microsoftUser->getId())
+            // Buscar usuario existente (NO crear automáticamente).
+            // Identidad central: la persona se busca en el control y entra con su usuario de la empresa.
+            try {
+                $user = app(\App\Services\Control\Identidad\InicioSesion::class)->conMicrosoft((string) $microsoftUser->getId(), (string) $email);
+            } catch (\App\Services\Control\Identidad\InicioSesionException $e) {
+                return response()->json(['message' => $e->getMessage(), 'error' => $e->getMessage(), 'codigo' => $e->codigo], $e->estado);
+            }
+            $user ??= User::where('microsoft_id', $microsoftUser->getId())
                 ->orWhere('email', $email)
                 ->first();
 

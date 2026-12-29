@@ -13,7 +13,7 @@ use Throwable;
 use Tymon\JWTAuth\Facades\JWTAuth;
 
 /**
- * Apunta la petición a la base de la empresa del usuario. Corre DESPUÉS de la autenticación
+ * Apunta la petición a la base de la empresa del usuario. Corre ANTES de la autenticación
  * (ver $middlewarePriority en el Kernel). La empresa viene en el claim `emp` del token;
  * sin claim se usa la empresa predeterminada del usuario. La membresía se revalida en cada petición.
  */
@@ -58,36 +58,85 @@ class ResolveTenant
         }
     }
 
+    /**
+     * Id del usuario y empresa (claim `emp`) del token de la petición, sin cargar el usuario.
+     * Si otra capa ya autenticó (pruebas, guard con usuario), se usa ese usuario.
+     *
+     * @return array{0: int|null, 1: int|null}
+     */
+    private function leerToken(): array
+    {
+        $guard = auth('api');
+        try {
+            if ($guard->hasUser()) {
+                $emp = $guard->payload()->get('emp');
+
+                return [(int) $guard->id(), $emp === null ? null : (int) $emp];
+            }
+            $payload = JWTAuth::parseToken()->getPayload();
+            $sub = $payload->get('sub');
+            $emp = $payload->get('emp');
+
+            return [$sub === null ? null : (int) $sub, $emp === null ? null : (int) $emp];
+        } catch (Throwable) {
+            // Sin token, vencido, alterado o en lista negra: la petición sigue como pública y auth:api decide
+            return [null, null];
+        }
+    }
+
+    /**
+     * Para las rutas de sesión: la empresa predeterminada del usuario si allí tiene perfil.
+     * Si no, la petición sigue en la base principal.
+     */
+    private function entrarAEmpresaConPerfil(int $usuarioId): void
+    {
+        try {
+            $predeterminada = $this->tenants->resolver($usuarioId);
+            if ($predeterminada === null) {
+                return;
+            }
+            $this->tenants->activar($predeterminada);
+            if (app(\App\Services\Control\Identidad\InicioSesion::class)->aplica()
+                && ! \App\Models\User::query()->whereKey($usuarioId)->exists()) {
+                $this->tenants->restaurar();
+            }
+        } catch (Throwable) {
+            $this->tenants->restaurar();
+        }
+    }
+
     public function handle(Request $request, Closure $next): Response
     {
         if (! $this->tenants->habilitado()) {
             return $next($request);
         }
 
-        $guard = auth('api');
-        $usuario = $guard->user();
-        if ($usuario === null) {
+        // La empresa se elige ANTES de autenticar (ver $middlewarePriority): así auth:api carga el
+        // usuario desde la tabla users de la empresa. El token se valida aquí (firma, vencimiento, lista negra).
+        [$usuarioId, $claim] = $this->leerToken();
+        if ($usuarioId === null) {
             return $this->rutaPublica($request, $next);
         }
 
-        $claim = null;
         try {
-            $valor = $guard->payload()->get('emp');
-            $claim = $valor === null ? null : (int) $valor;
-        } catch (Throwable) {
-            // token sin claim o ilegible: se usa la predeterminada
-        }
-
-        try {
-            $empresaId = $this->tenants->resolver((int) $usuario->getAuthIdentifier(), $claim);
+            $empresaId = $this->tenants->resolver($usuarioId, $claim);
             if ($empresaId !== null) {
                 $this->tenants->activar($empresaId);
             }
+            // Usuarios por empresa: sin perfil en la empresa activa no hay sesión en ella
+            if ($empresaId !== null && app(\App\Services\Control\Identidad\InicioSesion::class)->aplica()
+                && ! \App\Models\User::query()->whereKey($usuarioId)->exists()) {
+                throw new TenantException('Tu usuario no tiene perfil en esta empresa. Elige otra o pide al administrador que te registre.', 'SIN_PERFIL_EMPRESA', 403);
+            }
         } catch (TenantException $e) {
             if (! in_array($request->path(), self::RUTAS_DE_SESION, true)) {
+                $this->tenants->restaurar();
+
                 return response()->json(['success' => false, 'message' => $e->getMessage(), 'codigo' => $e->codigo], $e->estado);
             }
-            // Ruta de sesión: sigue en la base principal, sin empresa activa
+            // Ruta de sesión: sale de esa empresa para que el usuario pueda ver sus empresas, cambiarse o salir
+            $this->tenants->restaurar();
+            $this->entrarAEmpresaConPerfil($usuarioId);
         }
 
         try {

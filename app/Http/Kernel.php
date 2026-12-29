@@ -48,8 +48,9 @@ class Kernel extends HttpKernel
     ];
 
     /**
-     * Orden de ejecución. ResolveTenant va justo después de la autenticación: así el usuario
-     * se carga de la base principal y recién después la petición pasa a la base de su empresa.
+     * Orden de ejecución. ResolveTenant va antes de la autenticación: lee la empresa del token
+     * firmado, cambia a la base de esa empresa y luego auth:api carga el usuario desde allí
+     * (cada empresa tiene su tabla users).
      *
      * @var array<int, class-string>
      */
@@ -58,8 +59,9 @@ class Kernel extends HttpKernel
         \Illuminate\Cookie\Middleware\EncryptCookies::class,
         \Illuminate\Session\Middleware\StartSession::class,
         \Illuminate\View\Middleware\ShareErrorsFromSession::class,
-        \Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests::class,
+        // La empresa se elige antes de autenticar: auth:api carga el usuario de la base de esa empresa
         \App\Http\Middleware\ResolveTenant::class,
+        \Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests::class,
         \Illuminate\Routing\Middleware\ThrottleRequests::class,
         \Illuminate\Routing\Middleware\ThrottleRequestsWithRedis::class,
         \Illuminate\Contracts\Session\Middleware\AuthenticatesSessions::class,

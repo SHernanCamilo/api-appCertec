@@ -65,6 +65,35 @@ class User extends Authenticatable implements JWTSubject
     ];
 
     /**
+     * Identidad central (base de control): el id de un usuario nuevo lo asigna el control y los datos
+     * de la persona (correo, contraseña, cuenta Microsoft) se copian allí al guardar.
+     * Apagado por defecto (CONTROL_IDENTIDAD_CENTRAL / MULTIEMPRESA).
+     */
+    protected static function booted(): void
+    {
+        $identidad = static fn (): \App\Services\Control\Identidad\IdentidadCentral => app(\App\Services\Control\Identidad\IdentidadCentral::class);
+
+        static::creating(function (User $u) use ($identidad): void {
+            if ($identidad()->habilitada() && empty($u->id)) {
+                $u->id = $identidad()->reservarId($u);
+                // Con id asignado, Eloquent no debe reemplazarlo por el LAST_INSERT_ID de la base
+                $u->setIncrementing(false);
+            }
+        });
+        static::updating(function (User $u) use ($identidad): void {
+            if ($identidad()->habilitada() && $u->isDirty('email')) {
+                $identidad()->validarCorreo($u);
+            }
+        });
+        static::saved(function (User $u) use ($identidad): void {
+            $cambioPersona = $u->wasRecentlyCreated || $u->wasChanged(array_keys(\App\Services\Control\Identidad\IdentidadCentral::CAMPOS));
+            if ($cambioPersona && $identidad()->habilitada()) {
+                $identidad()->sincronizar($u);
+            }
+        });
+    }
+
+    /**
      * Get the identifier that will be stored in the subject claim of the JWT.
      *
      * @return mixed

@@ -114,6 +114,22 @@ class AuthController extends Controller
     {
         $credentials = request(['email', 'password']);
 
+        // Identidad central: la persona se valida en el control y entra con su usuario de la empresa
+        try {
+            $deEmpresa = app(\App\Services\Control\Identidad\InicioSesion::class)
+                ->conContrasena((string) ($credentials['email'] ?? ''), (string) ($credentials['password'] ?? ''));
+        } catch (\App\Services\Control\Identidad\InicioSesionException $e) {
+            Log::warning('Inicio de sesión rechazado', ['codigo' => $e->codigo, 'ip' => request()->ip()]);
+
+            return response()->json(['error' => $e->getMessage(), 'message' => $e->getMessage(), 'codigo' => $e->codigo], $e->estado);
+        }
+        if ($deEmpresa !== null) {
+            $token = auth('api')->login($deEmpresa);
+            Log::info('✅ Login exitoso (identidad central)', ['user_id' => $deEmpresa->id, 'ip' => request()->ip()]);
+
+            return $this->respondWithToken($token);
+        }
+
         if (! $token = auth('api')->attempt($credentials)) {
             return response()->json([
                 'error' => 'Credenciales incorrectas',
@@ -344,6 +360,19 @@ class AuthController extends Controller
             $tenants->activar($id);
         } catch (TenantException $e) {
             return response()->json(['message' => $e->getMessage(), 'codigo' => $e->codigo], $e->estado);
+        }
+
+        // Con usuarios por empresa, la sesión sigue con el usuario de la empresa elegida (su perfil y sus roles)
+        $inicio = app(\App\Services\Control\Identidad\InicioSesion::class);
+        if ($inicio->aplica()) {
+            try {
+                $user = $inicio->usuarioEnEmpresaActiva((int) $user->id);
+            } catch (\App\Services\Control\Identidad\InicioSesionException $e) {
+                $tenants->restaurar();
+
+                return response()->json(['message' => $e->getMessage(), 'codigo' => $e->codigo], $e->estado);
+            }
+            auth('api')->setUser($user);
         }
 
         $token = JWTAuth::claims(['emp' => $id])->fromUser($user);
