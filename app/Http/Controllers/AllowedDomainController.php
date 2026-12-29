@@ -2,121 +2,65 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\AllowedDomain;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Validator;
 
 class AllowedDomainController extends Controller
 {
     /**
-     * Listar todos los dominios permitidos
+     * Dominios permitidos (lectura). La fuente es la base de control y se administran en
+     * Administrador › Empresas › Dominios; esta ruta queda para las pantallas que solo los consultan.
      */
     public function index()
     {
-        $domains = AllowedDomain::with('empresa')->get();
-        
+        $domains = collect(app(\App\Services\Control\Dominios\DominiosPermitidos::class)->activos('login'))
+            ->map(fn ($d) => $d->toArray())->values();
+
         return response()->json([
             'domains' => $domains,
-            'total' => $domains->count()
+            'total' => $domains->count(),
+            'administrar_en' => 'Administrador › Empresas › Dominios',
         ]);
     }
 
-    /**
-     * Crear un nuevo dominio permitido
-     */
+    /** Dominios que pueden actualizar desde Excel (enlaces OData). Solo lectura, sin datos de tenant. */
+    public function odata()
+    {
+        $domains = collect(app(\App\Services\Control\Dominios\DominiosPermitidos::class)->activos('odata'))
+            ->map(fn ($d) => [
+                'id' => $d->id, 'domain' => $d->domain, 'activo' => true,
+                'tenant_name' => $d->empresa->nombre ?? $d->tenant_name, 'descripcion' => $d->descripcion,
+            ])->values();
+
+        return response()->json([
+            'domains' => $domains,
+            'total' => $domains->count(),
+            'administrar_en' => 'Administrador › Empresas › Dominios',
+        ]);
+    }
+
+    /** Crear, editar, borrar o activar se hace en el Administrador (con doble factor y auditoría). */
+    private function soloDesdeAdministrador()
+    {
+        return response()->json([
+            'message' => 'Los dominios permitidos se administran en Administrador › Empresas › Dominios.',
+            'codigo' => 'DOMINIOS_EN_ADMINISTRADOR',
+        ], 410);
+    }
+
     public function store(Request $request)
     {
-        $validator = Validator::make($request->all(), [
-            'domain' => 'required|string|unique:allowed_domains,domain',
-            'tenant_id' => 'required|string',
-            'tenant_name' => 'required|string|max:255',
-            'id_empresa' => 'nullable|exists:ent_empresas,id',
-            'activo' => 'boolean',
-            'descripcion' => 'nullable|string'
-        ]);
-
-        if ($validator->fails()) {
-            return response()->json([
-                'message' => 'Error de validación',
-                'errors' => $validator->errors()
-            ], 422);
-        }
-
-        // Asegurar que el dominio tenga @
-        $domain = $request->domain;
-        if (!str_starts_with($domain, '@')) {
-            $domain = '@' . $domain;
-        }
-
-        $allowedDomain = AllowedDomain::create([
-            'domain' => $domain,
-            'tenant_id' => $request->tenant_id,
-            'tenant_name' => $request->tenant_name,
-            'id_empresa' => $request->id_empresa,
-            'activo' => $request->activo ?? true,
-            'descripcion' => $request->descripcion
-        ]);
-
-        return response()->json([
-            'message' => 'Dominio permitido creado exitosamente',
-            'domain' => $allowedDomain
-        ], 201);
+        return $this->soloDesdeAdministrador();
     }
 
-    /**
-     * Actualizar un dominio permitido
-     */
     public function update(Request $request, $id)
     {
-        $domain = AllowedDomain::findOrFail($id);
-
-        $validator = Validator::make($request->all(), [
-            'domain' => 'sometimes|required|string|unique:allowed_domains,domain,' . $id,
-            'tenant_id' => 'sometimes|required|string',
-            'tenant_name' => 'sometimes|required|string|max:255',
-            'id_empresa' => 'nullable|exists:ent_empresas,id',
-            'activo' => 'boolean',
-            'descripcion' => 'nullable|string'
-        ]);
-
-        if ($validator->fails()) {
-            return response()->json([
-                'message' => 'Error de validación',
-                'errors' => $validator->errors()
-            ], 422);
-        }
-
-        $updateData = $request->only(['tenant_id', 'tenant_name', 'id_empresa', 'activo', 'descripcion']);
-        
-        if ($request->has('domain')) {
-            $domainValue = $request->domain;
-            if (!str_starts_with($domainValue, '@')) {
-                $domainValue = '@' . $domainValue;
-            }
-            $updateData['domain'] = $domainValue;
-        }
-
-        $domain->update($updateData);
-
-        return response()->json([
-            'message' => 'Dominio permitido actualizado exitosamente',
-            'domain' => $domain->fresh()
-        ]);
+        return $this->soloDesdeAdministrador();
     }
 
-    /**
-     * Eliminar un dominio permitido
-     */
     public function destroy($id)
     {
-        $domain = AllowedDomain::findOrFail($id);
-        $domain->delete();
-
-        return response()->json([
-            'message' => 'Dominio permitido eliminado exitosamente'
-        ]);
+        return $this->soloDesdeAdministrador();
     }
-
     /**
      * Verificar si un email está permitido
      */
@@ -129,8 +73,8 @@ class AllowedDomainController extends Controller
         $email = $request->email;
         $domain = '@' . substr(strrchr($email, "@"), 1);
         
-        $allowedDomain = AllowedDomain::getByEmail($email);
-        $isAllowed = AllowedDomain::isEmailAllowed($email);
+        $allowedDomain = app(\App\Services\Control\Dominios\DominiosPermitidos::class)->porCorreo((string) $email, 'login');
+        $isAllowed = $allowedDomain !== null;
 
         return response()->json([
             'email' => $email,
@@ -149,20 +93,8 @@ class AllowedDomainController extends Controller
         ], $isAllowed ? 200 : 403);
     }
 
-    /**
-     * Activar/Desactivar un dominio
-     */
     public function toggleStatus($id)
     {
-        $domain = AllowedDomain::findOrFail($id);
-        $domain->activo = !$domain->activo;
-        $domain->save();
-
-        $status = $domain->activo ? 'activado' : 'desactivado';
-
-        return response()->json([
-            'message' => "Dominio {$status} exitosamente",
-            'domain' => $domain
-        ]);
+        return $this->soloDesdeAdministrador();
     }
 }

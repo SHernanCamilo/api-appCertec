@@ -15,6 +15,13 @@ class MicrosoftGraphTenantService
      */
     public function resolveTenantConfig(User $user): ?array
     {
+        // App "Sincronización de usuarios" de la empresa del dominio, configurada en el Administrador.
+        // Necesita el Tenant ID real: con "common" no se puede leer el directorio sin usuario.
+        $propia = $this->appDeLaEmpresa($user);
+        if ($propia !== null) {
+            return $propia;
+        }
+
         $jersaludTenantId = config('services.microsoft.jersalud_tenant_id');
 
         if ($user->tenant_id && $jersaludTenantId && $user->tenant_id === $jersaludTenantId) {
@@ -25,7 +32,7 @@ class MicrosoftGraphTenantService
             return $this->medilaserConfig();
         }
 
-        $allowedDomain = AllowedDomain::getByEmail($user->email);
+        $allowedDomain = app(\App\Services\Control\Dominios\DominiosPermitidos::class)->porCorreo((string) $user->email, 'login');
         if ($allowedDomain?->tenant_id) {
             if ($jersaludTenantId && $allowedDomain->tenant_id === $jersaludTenantId) {
                 return $this->jersaludConfig();
@@ -90,6 +97,34 @@ class MicrosoftGraphTenantService
             ]);
 
             return $this->emptyResult($e->getMessage());
+        }
+    }
+
+    /** App de sincronización de la empresa del dominio del usuario, si está completa y con tenant real. */
+    private function appDeLaEmpresa(User $user): ?array
+    {
+        try {
+            $dominio = app(\App\Services\Control\Dominios\DominiosPermitidos::class)->porCorreo((string) $user->email, 'login');
+            if ($dominio?->id_empresa === null) {
+                return null;
+            }
+            $app = app(\App\Services\Control\EmpresaConfigService::class)->azureApp($dominio->id_empresa, 'tenant_sync');
+            $tenant = strtolower(trim((string) ($app['tenant_id'] ?? '')));
+            if ($app === null || empty($app['client_id']) || empty($app['client_secret'])
+                || ! preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/', $tenant)) {
+                return null;
+            }
+
+            return [
+                'client_id' => (string) $app['client_id'],
+                'client_secret' => (string) $app['client_secret'],
+                'tenant_id' => $tenant,
+                'tenant_name' => $dominio->tenant_name ?? ($dominio->empresa->nombre ?? 'Empresa'),
+            ];
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Sincronización Graph: no se pudo leer la app de la empresa', ['clase' => $e::class]);
+
+            return null;
         }
     }
 

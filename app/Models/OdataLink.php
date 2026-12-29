@@ -102,7 +102,7 @@ class OdataLink extends Model
                     return in_array(strtolower($userEmail), array_map('strtolower', $this->allowed_users), true);
                 }
                 // Validar contra la tabla allowed_domains (incluye @medilaser, @farmaqx, etc.)
-                return AllowedDomain::isEmailAllowed($userEmail);
+                return app(\App\Services\Control\Dominios\DominiosPermitidos::class)->esPermitido((string) $userEmail, 'odata');
 
             case self::VISIBILITY_PUBLIC:
                 // Cualquiera con token válido (se valida aparte)

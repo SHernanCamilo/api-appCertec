@@ -354,6 +354,10 @@ class SincronizadorIdentidad
         foreach ($p['nuevos'] as $f) {
             $this->control->table('empresa_dominios')->insert($f + ['created_at' => $ahora, 'updated_at' => $ahora]);
         }
+        // Con los dominios centralizados el control es la fuente: no se pisan con la base principal
+        if ((bool) config('control.dominios_desde_control', false)) {
+            return;
+        }
         foreach ($p['actualizados'] as $f) {
             $dom = $f['dominio'];
             unset($f['dominio']);

@@ -37,6 +37,10 @@ return [
     // iguales correo, contraseña y cuenta Microsoft. Por defecto se enciende con la multiempresa.
     'identidad_central' => (bool) env('CONTROL_IDENTIDAD_CENTRAL', env('MULTIEMPRESA', false)),
 
+    // Dominios de correo permitidos: leer de la base de control (Administrador › Empresas › Dominios).
+    // Apagado: se lee allowed_domains de la base principal, como siempre (el control la mantiene al día).
+    'dominios_desde_control' => (bool) env('CONTROL_DOMINIOS_DESDE_CONTROL', false),
+
     // Preparar la base de una empresa desde el Administrador: en la cola (necesita un trabajador activo)
     // o dentro de la petición (false: útil si el servidor no tiene trabajador de colas)
     'estructura_en_cola' => (bool) env('CONTROL_ESTRUCTURA_EN_COLA', true),
@@ -49,6 +53,10 @@ return [
         'login_por_ip' => max(1, (int) env('SEGURIDAD_LOGIN_POR_IP', 100)),
         // Intercambio del código de Microsoft por token, por minuto y por IP
         'microsoft_token_por_ip' => max(1, (int) env('SEGURIDAD_MICROSOFT_TOKEN_POR_IP', 30)),
+        // Login con Microsoft: comparar el tenant de la cuenta con el del dominio permitido.
+        // "registrar" solo deja constancia en el log si no coinciden; "exigir" lo rechaza; "no" no compara.
+        'validar_tenant' => in_array(env('SEGURIDAD_VALIDAR_TENANT', 'registrar'), ['no', 'registrar', 'exigir'], true)
+            ? env('SEGURIDAD_VALIDAR_TENANT', 'registrar') : 'registrar',
         // Correos que pueden abrir /horizon (separados por coma). Vacío: nadie.
         'horizon_correos' => array_values(array_filter(array_map(
             static fn (string $c): string => mb_strtolower(trim($c)),

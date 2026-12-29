@@ -39,6 +39,11 @@ Route::middleware(['auth:api', 'check.user.active'])->group(function () {
         // Estructura de la base propia de la empresa: consultar y preparar (crear tablas y vistas). Solo super administradores
         Route::get('empresas/{id}/estructura', [EmpresasControlController::class, 'estructura'])->whereNumber('id')->middleware('superadmin.plataforma');
         Route::post('empresas/{id}/estructura/preparar', [EmpresasControlController::class, 'prepararEstructura'])->whereNumber('id')->middleware(['superadmin.plataforma', 'throttle:6,1']);
+        // Dominios de correo permitidos de la empresa (única fuente: base de control)
+        Route::get('empresas/{id}/dominios', [EmpresasControlController::class, 'dominios'])->whereNumber('id')->middleware('permiso.plataforma:admin.empresas.ver');
+        Route::post('empresas/{id}/dominios', [EmpresasControlController::class, 'guardarDominio'])->whereNumber('id')->middleware('permiso.plataforma:admin.empresas.editar');
+        Route::put('empresas/{id}/dominios/{dominioId}', [EmpresasControlController::class, 'guardarDominio'])->whereNumber(['id', 'dominioId'])->middleware('permiso.plataforma:admin.empresas.editar');
+        Route::delete('empresas/{id}/dominios/{dominioId}', [EmpresasControlController::class, 'eliminarDominio'])->whereNumber(['id', 'dominioId'])->middleware('permiso.plataforma:admin.empresas.editar');
         // Copiar la aplicación de Azure de otra empresa (el secreto no sale del servidor)
         Route::get('empresas/{id}/azure/{proposito}/origenes', [EmpresasControlController::class, 'origenesAzure'])->whereNumber('id')->middleware('permiso.plataforma:admin.azure.editar');
         Route::post('empresas/{id}/azure/{proposito}/copiar', [EmpresasControlController::class, 'copiarAzure'])->whereNumber('id')->middleware('permiso.plataforma:admin.azure.editar');

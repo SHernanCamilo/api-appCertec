@@ -32,7 +32,7 @@ class CheckAllowedDomain
         if ($user->auth_type === 'microsoft') {
             $email = $user->email;
             
-            if (!AllowedDomain::isEmailAllowed($email)) {
+            if (! app(\App\Services\Control\Dominios\DominiosPermitidos::class)->esPermitido((string) $email, 'login')) {
                 return response()->json([
                     'message' => 'Acceso denegado',
                     'error' => 'Tu dominio de correo no tiene acceso a esta aplicación'

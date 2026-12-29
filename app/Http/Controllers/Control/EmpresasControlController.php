@@ -8,6 +8,7 @@ use App\Models\Control\EmpresaAzureApp;
 use App\Services\Control\EmpresaConfigService;
 use App\Services\Control\PanelControlService;
 use App\Services\Control\Tenancy\EstructuraEmpresa;
+use App\Services\Control\Dominios\DominiosPermitidos;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -141,6 +142,46 @@ class EmpresasControlController extends ControlController
         $this->config->guardarAzureApp($id, $proposito, $d);
 
         return $this->ok($this->panel->detalle($id, $this->actor()));
+    }
+
+    /** Dominios de correo de la empresa (inicio de sesión con Microsoft y enlaces OData). */
+    public function dominios(int $id, DominiosPermitidos $dominios): JsonResponse
+    {
+        $this->panel->detalle($id, $this->actor()); // 404 si no existe
+
+        return $this->ok($dominios->deEmpresa($id));
+    }
+
+    public function guardarDominio(Request $request, int $id, DominiosPermitidos $dominios, ?int $dominioId = null): JsonResponse
+    {
+        $this->panel->detalle($id, $this->actor());
+        $d = $request->validate([
+            'dominio' => ['required', 'string', 'max:100', 'regex:/^@?[A-Za-z0-9]([A-Za-z0-9\-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9\-]{0,61}[A-Za-z0-9])?)+$/'],
+            'tenant_id' => ['nullable', 'string', 'regex:/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/'],
+            'tenant_nombre' => ['nullable', 'string', 'max:100'],
+            'activo' => ['sometimes', 'boolean'],
+            'permite_login' => ['sometimes', 'boolean'],
+            'permite_odata' => ['sometimes', 'boolean'],
+            'descripcion' => ['nullable', 'string', 'max:500'],
+        ], [
+            'dominio.regex' => 'Escriba solo el dominio, por ejemplo clinicaprimavera.com.',
+            'tenant_id.regex' => 'El Tenant ID es un identificador de Microsoft con el formato 00000000-0000-0000-0000-000000000000.',
+        ]);
+        try {
+            $fila = $dominios->guardar($id, $dominioId, $d);
+        } catch (InvalidArgumentException $e) {
+            return $this->error($e->getMessage());
+        }
+
+        return $this->ok($fila, $dominioId === null ? 201 : 200);
+    }
+
+    public function eliminarDominio(int $id, int $dominioId, DominiosPermitidos $dominios): JsonResponse
+    {
+        $this->panel->detalle($id, $this->actor());
+        $dominios->eliminar($id, $dominioId);
+
+        return $this->ok(null);
     }
 
     /** Empresas desde las que se puede copiar una aplicación de Azure de ese propósito. */

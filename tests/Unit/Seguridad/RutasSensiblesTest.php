@@ -110,6 +110,30 @@ class RutasSensiblesTest extends TestCase
         }
     }
 
+    public function test_los_dominios_solo_se_escriben_desde_el_administrador(): void
+    {
+        $escrituras = [];
+        foreach (app('router')->getRoutes() as $ruta) {
+            /** @var Route $ruta */
+            $accion = (string) $ruta->getActionName();
+            $metodos = array_diff($ruta->methods(), ['GET', 'HEAD']);
+            if ($metodos === [] || ! str_contains($ruta->uri(), 'dominios') && ! str_contains($ruta->uri(), 'allowed-domains')) {
+                continue;
+            }
+            if (str_starts_with($ruta->uri(), 'api/control/')) {
+                $mw = array_map('strval', $ruta->gatherMiddleware());
+                $this->assertTrue($this->exige($mw, 'mfa.plataforma', EnsureMfaPlataforma::class), $ruta->uri() . ' debe exigir MFA');
+                continue;
+            }
+            // Fuera del Administrador solo queda la API anterior, que responde 410 y exige administrador
+            if (! str_contains($accion, 'AllowedDomainController')) {
+                $escrituras[] = implode('|', $metodos) . ' ' . $ruta->uri();
+            }
+        }
+        $this->assertSame([], $escrituras);
+        $this->assertSame(410, app(\App\Http\Controllers\AllowedDomainController::class)->store(\Illuminate\Http\Request::create('/'))->getStatusCode());
+    }
+
     public function test_horizon_no_se_abre_por_estar_en_entorno_local(): void
     {
         $this->app['env'] = 'local';

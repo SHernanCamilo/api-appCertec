@@ -1079,7 +1079,7 @@ class ODataController extends Controller
      */
     private function isDomainAllowed(string $email): bool
     {
-        return \App\Models\AllowedDomain::isEmailAllowed($email);
+        return app(\App\Services\Control\Dominios\DominiosPermitidos::class)->esPermitido($email, 'odata');
     }
 
     /**

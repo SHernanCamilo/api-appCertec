@@ -229,7 +229,16 @@ class MicrosoftAuthController extends Controller
             $email = $microsoftUser->getEmail();
             $domain = '@' . substr(strrchr($email, "@"), 1);
 
-            $allowedDomain = AllowedDomain::getByEmail($email);
+            $allowedDomain = app(\App\Services\Control\Dominios\DominiosPermitidos::class)->porCorreo((string) $email, 'login');
+
+            // El tenant de la cuenta debe ser el registrado para su dominio (SEGURIDAD_VALIDAR_TENANT)
+            if ($allowedDomain && ! app(\App\Services\Control\Dominios\ValidadorTenant::class)->permite($allowedDomain, \App\Services\Control\Dominios\ValidadorTenant::tidDelToken($microsoftUser->token ?? null), (string) $email)) {
+                return response()->json([
+                    'message' => 'Cuenta de otra organización',
+                    'error' => 'Tu cuenta de Microsoft no pertenece a la organización registrada para tu dominio.',
+                    'codigo' => 'TENANT_NO_COINCIDE'
+                ], 403);
+            }
 
             if (!$allowedDomain) {
                 return response()->json([
@@ -322,7 +331,8 @@ class MicrosoftAuthController extends Controller
                        $config['client_id'] !== 'your-client-id-here' &&
                        !empty($config['redirect_uri']);
 
-        $allowedDomains = AllowedDomain::activos()->get(['domain', 'tenant_name', 'id_empresa']);
+        $allowedDomains = collect(app(\App\Services\Control\Dominios\DominiosPermitidos::class)->activos('login'))
+            ->map(fn ($d) => ['domain' => $d->domain, 'tenant_name' => $d->tenant_name, 'id_empresa' => $d->id_empresa]);
 
         return response()->json([
             'configured' => $isConfigured,
@@ -352,8 +362,8 @@ class MicrosoftAuthController extends Controller
         $email = $request->email;
         $domain = '@' . substr(strrchr($email, "@"), 1);
         
-        $allowedDomain = AllowedDomain::getByEmail($email);
-        $isAllowed = AllowedDomain::isEmailAllowed($email);
+        $allowedDomain = app(\App\Services\Control\Dominios\DominiosPermitidos::class)->porCorreo((string) $email, 'login');
+        $isAllowed = $allowedDomain !== null;
 
         return response()->json([
             'email' => $email,
@@ -481,7 +491,16 @@ class MicrosoftAuthController extends Controller
             $domain = '@' . substr(strrchr($email, "@"), 1);
 
             // Verificar dominio permitido
-            $allowedDomain = AllowedDomain::getByEmail($email);
+            $allowedDomain = app(\App\Services\Control\Dominios\DominiosPermitidos::class)->porCorreo((string) $email, 'login');
+
+            // El tenant de la cuenta debe ser el registrado para su dominio (SEGURIDAD_VALIDAR_TENANT)
+            if ($allowedDomain && ! app(\App\Services\Control\Dominios\ValidadorTenant::class)->permite($allowedDomain, \App\Services\Control\Dominios\ValidadorTenant::tidDelToken($microsoftUser->token ?? null), (string) $email)) {
+                return response()->json([
+                    'message' => 'Cuenta de otra organización',
+                    'error' => 'Tu cuenta de Microsoft no pertenece a la organización registrada para tu dominio.',
+                    'codigo' => 'TENANT_NO_COINCIDE'
+                ], 403);
+            }
 
             if (!$allowedDomain) {
                 return response()->json([
