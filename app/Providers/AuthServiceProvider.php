@@ -14,6 +14,7 @@ class AuthServiceProvider extends ServiceProvider
      */
     protected $policies = [
         \App\Models\Template::class => \App\Policies\TemplatePolicy::class,
+        \App\Models\ReportDefinition::class => \App\Policies\ReportDefinitionPolicy::class,
     ];
 
     /**

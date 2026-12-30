@@ -6,7 +6,6 @@ namespace App\Http\Controllers\Inventory\Ropa;
 
 use App\Http\Controllers\Controller;
 use App\Models\Config\ConfigUnidadFuncional;
-use App\Models\Empresa;
 use App\Models\Inventory\Ropa\RopaConstante;
 use App\Models\Inventory\Ropa\RopaPrenda;
 use App\Models\Inventory\Ropa\RopaUnidadCupo;
@@ -122,29 +121,6 @@ class RopaParametroController extends Controller
             'success' => true,
             'message' => 'Prenda dada de baja.',
             'data' => $this->prendaJson($prenda),
-        ]);
-    }
-
-    public function empresas(Request $request): JsonResponse
-    {
-        $user = $this->usuario($request);
-        $user->loadMissing('empresas');
-        $super = $user->veTodasLasEmpresas();
-
-        $asignadas = $user->empresas
-            ->unique('id')
-            ->map(fn (Empresa $empresa) => ['id' => $empresa->id, 'nombre' => $empresa->nombre])
-            ->sortBy('nombre')
-            ->values();
-
-        $lista = $super
-            ? Empresa::query()->where('estado', 1)->orderBy('nombre')->get(['id', 'nombre'])
-            : $asignadas;
-
-        return response()->json([
-            'success' => true,
-            'debe_elegir' => $super || $lista->count() !== 1,
-            'data' => $lista->values(),
         ]);
     }
 

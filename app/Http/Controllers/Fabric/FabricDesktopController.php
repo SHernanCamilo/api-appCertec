@@ -164,8 +164,14 @@ class FabricDesktopController extends Controller
             ], 403);
         }
 
-        JWTAuth::factory()->setTTL(self::DESKTOP_JWT_TTL_MINUTES);
-        $token = JWTAuth::fromUser($user);
+        $factory = JWTAuth::factory();
+        $ttlSesion = $factory->getTTL();
+        try {
+            $factory->setTTL(self::DESKTOP_JWT_TTL_MINUTES);
+            $token = JWTAuth::fromUser($user);
+        } finally {
+            $factory->setTTL($ttlSesion);
+        }
 
         return response()->json([
             'success'     => true,

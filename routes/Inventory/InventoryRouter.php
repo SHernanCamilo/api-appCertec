@@ -108,7 +108,6 @@ Route::prefix('ropa-hospitalaria')->group(function () {
     $controller = App\Http\Controllers\Inventory\Ropa\RopaParametroController::class;
     $lectura = 'check.permission:inv-ropa-param-ver,inv-ropa-param-visible,inv-ropa-toma-ver,inv-ropa-toma-visible,inv-ropa-rep-ver,inv-ropa-rep-visible';
 
-    Route::get('empresas', [$controller, 'empresas'])->middleware($lectura);
     Route::get('prendas', [$controller, 'prendas'])->middleware($lectura);
     Route::post('prendas', [$controller, 'crearPrenda'])->middleware('check.permission:inv-ropa-param-crear');
     Route::put('prendas/{id}', [$controller, 'actualizarPrenda'])->middleware('check.permission:inv-ropa-param-editar')->whereNumber('id');
@@ -125,18 +124,21 @@ Route::prefix('ropa-hospitalaria')->group(function () {
     $toma = App\Http\Controllers\Inventory\Ropa\RopaInventarioController::class;
     Route::get('reporte-propio', [$toma, 'reportePropio'])->middleware('check.permission:inv-ropa-rep-ver,inv-ropa-rep-visible');
     Route::get('inventario-general', [$toma, 'inventarioGeneral'])->middleware('check.permission:inv-ropa-general');
-    Route::get('periodos', [$toma, 'periodos'])->middleware('check.permission:inv-ropa-general');
+    Route::get('periodos', [$toma, 'periodos'])->middleware('check.permission:inv-ropa-rep-ver,inv-ropa-rep-visible,inv-ropa-general');
+    Route::get('ubicaciones', [$toma, 'ubicaciones'])->middleware('check.permission:inv-ropa-rep-ver,inv-ropa-rep-visible,inv-ropa-general');
     Route::get('movimientos', [$toma, 'movimientos'])->middleware('check.permission:inv-ropa-general');
     Route::post('movimientos', [$toma, 'crearMovimiento'])->middleware(['check.permission:inv-ropa-general', 'check.permission:inv-ropa-movimiento']);
     Route::delete('movimientos/{id}', [$toma, 'quitarMovimiento'])->middleware(['check.permission:inv-ropa-general', 'check.permission:inv-ropa-movimiento'])->whereNumber('id');
     Route::get('inventarios', [$toma, 'index'])->middleware('check.permission:inv-ropa-toma-ver,inv-ropa-toma-visible,inv-ropa-rep-ver,inv-ropa-rep-visible');
     Route::post('inventarios', [$toma, 'abrir'])->middleware('check.permission:inv-ropa-toma-crear');
     Route::get('inventarios/apoyo', [$toma, 'apoyo'])->middleware('check.permission:inv-ropa-toma-ver,inv-ropa-toma-visible');
+    Route::get('inventarios/borrador', [$toma, 'borradorUnidad'])->middleware('check.permission:inv-ropa-toma-ver,inv-ropa-toma-visible');
     Route::get('inventarios/{id}', [$toma, 'ver'])->middleware('check.permission:inv-ropa-toma-ver,inv-ropa-toma-visible')->whereNumber('id');
     Route::post('inventarios/{id}/lineas', [$toma, 'agregarLinea'])->middleware('check.permission:inv-ropa-toma-editar')->whereNumber('id');
     Route::put('inventarios/{id}/camas', [$toma, 'actualizarCamas'])->middleware('check.permission:inv-ropa-param-editar')->whereNumber('id');
     Route::delete('inventarios/{id}/lineas', [$toma, 'vaciar'])->middleware('check.permission:inv-ropa-toma-editar')->whereNumber('id');
     Route::delete('inventarios/{id}/lineas/{linea}', [$toma, 'quitarLinea'])->middleware('check.permission:inv-ropa-toma-editar')->whereNumber(['id', 'linea']);
+    Route::post('inventarios/{id}/guardar', [$toma, 'guardar'])->middleware('check.permission:inv-ropa-toma-editar')->whereNumber('id');
     Route::post('inventarios/{id}/cerrar', [$toma, 'cerrar'])->middleware('check.permission:inv-ropa-toma-editar')->whereNumber('id');
 });
 

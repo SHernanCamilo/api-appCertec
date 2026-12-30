@@ -116,7 +116,9 @@ class MatrizObsActivoController extends Controller
                 $q->where(self::TABLA . '.nombre_equipo', 'like', "%{$search}%")
                   ->orWhere(self::TABLA . '.agente', 'like', "%{$search}%")
                   ->orWhere(self::TABLA . '.placa', 'like', "%{$search}%")
-                  ->orWhere(self::TABLA . '.serial', 'like', "%{$search}%");
+                  ->orWhere(self::TABLA . '.serial', 'like', "%{$search}%")
+                  ->orWhere(self::TABLA . '.usuario_glpi', 'like', "%{$search}%")
+                  ->orWhere(self::TABLA . '.ubicacion', 'like', "%{$search}%");
             });
         }
     }

@@ -14,6 +14,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class RopaInventario extends Model
 {
+    public const ESTADO_CERRADO = 1;
+    public const ESTADO_BORRADOR = 2;
+    public const ESTADO_CONFIRMADO = 3;
+
     protected $table = 'inv_ropa_inventarios';
 
     protected $fillable = [
@@ -75,6 +79,11 @@ class RopaInventario extends Model
 
     public function estaCerrado(): bool
     {
-        return (int) $this->estado === 1;
+        return (int) $this->estado === self::ESTADO_CERRADO;
+    }
+
+    public function estaAbierto(): bool
+    {
+        return (int) $this->estado === self::ESTADO_BORRADOR;
     }
 }

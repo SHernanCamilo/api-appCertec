@@ -18,7 +18,7 @@ return new class extends Migration
         Schema::create('inv_ropa_inventarios', function (Blueprint $table) {
             $table->id();
             $table->unsignedInteger('consecutivo')->unique();
-            $table->unsignedTinyInteger('estado')->default(2)->comment('2 borrador, 1 cerrado');
+            $table->unsignedTinyInteger('estado')->default(2)->comment('2 borrador, 1 cerrado, 3 borrador confirmado');
             $table->foreignId('id_usuario')->nullable()->constrained('users')->nullOnDelete();
             $table->foreignId('id_sucursal')->nullable()->constrained('config_ubi_sucursales');
             $table->foreignId('id_sede')->nullable()->constrained('config_ubi_sede');

@@ -274,6 +274,22 @@ Route::middleware(['auth:api', 'check.user.active'])->prefix('variables')->group
     Route::get('/', [App\Http\Controllers\VariableController::class, 'index']);
 });
 
+// Rutas de reportes parametrizados
+Route::middleware(['auth:api', 'check.user.active'])->prefix('reports')->group(function () {
+    Route::get('/catalog/sources', [App\Http\Controllers\ReportDefinitionController::class, 'catalogSources']);
+    Route::get('/catalog/objects', [App\Http\Controllers\ReportDefinitionController::class, 'catalogObjects']);
+    Route::get('/catalog/columns', [App\Http\Controllers\ReportDefinitionController::class, 'catalogColumns']);
+    Route::post('/preview', [App\Http\Controllers\ReportDefinitionController::class, 'previewDraft']);
+    Route::post('/pdf', [App\Http\Controllers\ReportDefinitionController::class, 'pdfDraft']);
+    Route::get('/', [App\Http\Controllers\ReportDefinitionController::class, 'index']);
+    Route::post('/', [App\Http\Controllers\ReportDefinitionController::class, 'store']);
+    Route::get('/{id}', [App\Http\Controllers\ReportDefinitionController::class, 'show'])->whereNumber('id');
+    Route::put('/{id}', [App\Http\Controllers\ReportDefinitionController::class, 'update'])->whereNumber('id');
+    Route::delete('/{id}', [App\Http\Controllers\ReportDefinitionController::class, 'destroy'])->whereNumber('id');
+    Route::post('/{id}/preview', [App\Http\Controllers\ReportDefinitionController::class, 'preview'])->whereNumber('id');
+    Route::post('/{id}/pdf', [App\Http\Controllers\ReportDefinitionController::class, 'pdf'])->whereNumber('id');
+});
+
 // Rutas de Anticipos → routes/Finance/AnticiposRouter.php
 Route::middleware(['auth:api', 'check.user.active'])->prefix('anticipos')->group(function () {
     require __DIR__ . '/Finance/AnticiposRouter.php';
@@ -480,6 +496,11 @@ Route::middleware(['auth:api'])->prefix('tableros')->group(function () {
 // Rutas de Mesa de Servicio — Parametrizador GLPI
 Route::middleware(['auth:api', 'check.user.active'])->prefix('mesa-servicio/glpi')->group(function () {
     require __DIR__ . '/MesaServicio/GlpiParamRouter.php';
+});
+
+// Herramientas — Gestor de Proyectos
+Route::middleware(['auth:api', 'check.user.active'])->prefix('herramientas/gestor-proyectos')->group(function () {
+    require __DIR__ . '/Herramientas/GestorProyectosRouter.php';
 });
 
 // ─── Rutas del ChatBot IA → routes/ChatBot/ChatBotRouter.php ─────────────────

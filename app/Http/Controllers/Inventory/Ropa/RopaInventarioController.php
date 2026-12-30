@@ -15,6 +15,7 @@ use App\Models\Inventory\Ropa\RopaUnidadCupo;
 use App\Models\Sede;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -24,8 +25,10 @@ use InvalidArgumentException;
 /**
  * Toma del inventario de ropa.
  *
- * Abrir crea un borrador. Guardar copia la cabecera y las líneas vigentes
- * a un inventario cerrado, con otro consecutivo. El cerrado no se edita.
+ * Abrir crea un borrador. Guardar deja la cabecera en el borrador.
+ * Confirmar copia la cabecera y las líneas vigentes a un inventario
+ * cerrado, con otro consecutivo, y deja el borrador en estado 3.
+ * El cerrado y el borrador confirmado no se editan.
  */
 class RopaInventarioController extends Controller
 {
@@ -43,6 +46,11 @@ class RopaInventarioController extends Controller
         ]);
 
         $user = $this->usuario($request);
+        try {
+            $this->exigirSedeDeSucursal($user, (int) $datos['id_sucursal'], $request->filled('id_sede') ? (int) $datos['id_sede'] : null);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
         $general = $this->consultaGeneral($user);
         $inventarios = RopaInventario::query()
             ->with([
@@ -137,6 +145,10 @@ class RopaInventarioController extends Controller
                 fn ($q) => $q->where('id_sede', (int) $datos['id_sede']),
                 fn ($q) => $q->whereNull('id_sede')
             )
+            ->when(
+                $request->filled('id_unidad'),
+                fn ($q) => $q->where('id_unidad_funcional', (int) $request->input('id_unidad'))
+            )
             ->get();
 
         $grupos = [];
@@ -216,27 +228,12 @@ class RopaInventarioController extends Controller
 
     public function periodos(Request $request): JsonResponse
     {
-        $datos = $request->validate([
-            'id_sucursal' => 'required|integer',
-            'id_sede' => 'nullable|integer',
-        ], [
-            'id_sucursal.required' => 'Seleccione la sucursal.',
-        ]);
-
-        $user = $this->usuario($request);
-        $periodos = RopaInventario::query()
-            ->where('estado', 1)
-            ->where('origen', 'jadeone')
-            ->whereNotNull('periodo')
-            ->where('id_sucursal', (int) $datos['id_sucursal'])
-            ->whereIn('id_unidad_funcional', $this->unidadesVisibles($user)->select('config_unidades_funcionales.id'))
-            ->when(
-                $request->filled('id_sede'),
-                fn ($q) => $q->where('id_sede', (int) $datos['id_sede']),
-                fn ($q) => $q->whereNull('id_sede')
-            )
+        $alcance = $this->alcanceConsulta($request);
+        $periodos = $this->inventariosCerradosVisibles($request, $alcance)
+            ->select('periodo')
             ->distinct()
-            ->orderBy('periodo')
+            ->orderByDesc('periodo')
+            ->limit(5)
             ->pluck('periodo')
             ->values();
 
@@ -244,6 +241,42 @@ class RopaInventarioController extends Controller
             'success' => true,
             'primero' => $periodos->first(),
             'data' => $periodos,
+        ]);
+    }
+
+    public function ubicaciones(Request $request): JsonResponse
+    {
+        $datos = $request->validate([
+            'periodo' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+        ], [
+            'periodo.required' => 'Indique el periodo.',
+            'periodo.regex' => 'El periodo debe ser año y mes, por ejemplo 2026-11.',
+        ]);
+
+        $alcance = $this->alcanceConsulta($request);
+        $filas = $this->inventariosCerradosVisibles($request, $alcance)
+            ->with([
+                'sucursal:id,nombre',
+                'sede:id,nombre',
+                'unidad:id,codigo,nombre',
+            ])
+            ->where('periodo', $datos['periodo'])
+            ->get()
+            ->unique('id_unidad_funcional')
+            ->map(fn (RopaInventario $inventario) => [
+                'sucursal_id' => $inventario->id_sucursal,
+                'sucursal_nombre' => $inventario->sucursal?->nombre,
+                'sede_id' => $inventario->id_sede,
+                'sede_nombre' => $inventario->sede?->nombre,
+                'unidad_id' => $inventario->id_unidad_funcional,
+                'unidad_codigo' => $inventario->unidad?->codigo,
+                'unidad_nombre' => $inventario->unidad?->nombre,
+            ])
+            ->values();
+
+        return response()->json([
+            'success' => true,
+            'data' => $filas,
         ]);
     }
 
@@ -324,6 +357,8 @@ class RopaInventarioController extends Controller
                     throw new InvalidArgumentException('La prenda no está vigente.');
                 }
 
+                $this->exigirInventarioCerrado((int) $unidad->id, (string) $datos['periodo']);
+
                 return RopaMovimiento::query()->create([
                     'tipo' => $datos['tipo'],
                     'id_prenda' => $prenda->id,
@@ -359,9 +394,70 @@ class RopaInventarioController extends Controller
         if (!$movimiento) {
             return $this->noEncontrado('El registro no existe o no está en su alcance.');
         }
+        if ((int) $movimiento->id_usuario !== (int) $this->usuario($request)->id) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Solo puede quitar los registros que usted creó.',
+            ], 403);
+        }
+
+        $periodo = $movimiento->fecha?->format('Y-m');
+        if (!$periodo) {
+            return response()->json(['success' => false, 'message' => 'El registro no tiene fecha.'], 422);
+        }
+
+        try {
+            $this->exigirInventarioCerrado((int) $movimiento->id_unidad_funcional, $periodo);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+
         $movimiento->delete();
 
         return response()->json(['success' => true, 'message' => 'Registro quitado.']);
+    }
+
+    private function alcanceConsulta(Request $request): string
+    {
+        $alcance = $request->input('alcance', 'reporte') === 'general' ? 'general' : 'reporte';
+        if ($alcance === 'general' && !$this->tienePermiso($this->usuario($request), 'inv-ropa-general')) {
+            abort(403, 'No tiene permiso para el inventario general.');
+        }
+
+        return $alcance;
+    }
+
+    private function inventariosCerradosVisibles(Request $request, string $alcance): Builder
+    {
+        $user = $this->usuario($request);
+        $query = RopaInventario::query()
+            ->where('estado', 1)
+            ->whereNotNull('periodo')
+            ->whereIn('id_unidad_funcional', $this->unidadesVisibles($user)->select('config_unidades_funcionales.id'));
+
+        if ($alcance === 'general') {
+            return $query->where('origen', 'jadeone');
+        }
+
+        if (!$this->consultaGeneral($user)) {
+            $query->where('id_usuario', $user->id);
+        }
+
+        return $query;
+    }
+
+    private function tienePermiso(User $user, string $codigo): bool
+    {
+        return $user->rolesCustom()
+            ->where('seg_roles_custom.estado', 1)
+            ->whereHas('perfiles', function ($perfil) use ($codigo) {
+                $perfil->where('seg_perfiles.estado', 1)
+                    ->whereHas('permisos', function ($permiso) use ($codigo) {
+                        $permiso->where('seg_permisos.codigo', $codigo)
+                            ->where('seg_permisos.estado', 1);
+                    });
+            })
+            ->exists();
     }
 
     private function consultaGeneral(User $user): bool
@@ -476,10 +572,25 @@ class RopaInventarioController extends Controller
 
     public function abrir(Request $request): JsonResponse
     {
-        $inventario = DB::transaction(function () use ($request) {
+        $reutilizado = false;
+        $inventario = DB::transaction(function () use ($request, &$reutilizado) {
+            $vacio = RopaInventario::query()
+                ->where('id_usuario', $this->usuario($request)->id)
+                ->where('estado', RopaInventario::ESTADO_BORRADOR)
+                ->whereNull('id_unidad_funcional')
+                ->whereDoesntHave('lineas', fn ($q) => $q->where('estado', 1))
+                ->orderByDesc('id')
+                ->lockForUpdate()
+                ->first();
+            if ($vacio) {
+                $reutilizado = true;
+
+                return $vacio;
+            }
+
             return RopaInventario::create([
                 'consecutivo' => $this->siguienteConsecutivo(),
-                'estado' => 2,
+                'estado' => RopaInventario::ESTADO_BORRADOR,
                 'id_usuario' => $this->usuario($request)->id,
             ]);
         });
@@ -488,7 +599,48 @@ class RopaInventarioController extends Controller
             'success' => true,
             'message' => 'Toma abierta.',
             'data' => $this->documentoJson($inventario),
-        ], 201);
+        ], $reutilizado ? 200 : 201);
+    }
+
+    public function borradorUnidad(Request $request): JsonResponse
+    {
+        $datos = $request->validate([
+            'id_unidad' => 'required|integer',
+            'id_sucursal' => 'nullable|integer',
+            'id_sede' => 'nullable|integer',
+            'periodo' => ['nullable', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+        ]);
+
+        $user = $this->usuario($request);
+        $unidad = $this->unidadVisible($user, (int) $datos['id_unidad']);
+        if (!$unidad) {
+            return $this->noEncontrado('La unidad no existe o no está en su alcance.');
+        }
+        if (!empty($datos['id_sucursal']) && (int) $unidad->id_sucursal !== (int) $datos['id_sucursal']) {
+            return response()->json(['success' => false, 'message' => 'La unidad no pertenece a la sucursal.'], 422);
+        }
+        if ($unidad->id_sede !== null && !empty($datos['id_sede']) && (int) $unidad->id_sede !== (int) $datos['id_sede']) {
+            return response()->json(['success' => false, 'message' => 'La unidad no pertenece a la sede.'], 422);
+        }
+
+        $consulta = RopaInventario::query()
+            ->where('estado', RopaInventario::ESTADO_BORRADOR)
+            ->where('id_usuario', $user->id)
+            ->where('id_unidad_funcional', $unidad->id);
+
+        $borrador = null;
+        if (!empty($datos['periodo'])) {
+            $borrador = (clone $consulta)
+                ->where('periodo', $datos['periodo'])
+                ->orderByDesc('id')
+                ->first();
+        }
+        $borrador ??= $consulta->orderByDesc('id')->first();
+
+        return response()->json([
+            'success' => true,
+            'data' => $borrador ? $this->documentoJson($borrador) : null,
+        ]);
     }
 
     public function ver(Request $request, int $id): JsonResponse
@@ -684,11 +836,17 @@ class RopaInventarioController extends Controller
             $inventario = DB::transaction(function () use ($request, $id) {
                 $borrador = $this->bloquearBorrador($request, $id);
                 $borrador->lineas()->where('estado', 1)->update(['estado' => 0]);
-                $borrador->update([
+                $cambios = [
                     'id_unidad_funcional' => null,
                     'id_sucursal' => null,
                     'id_sede' => null,
-                ]);
+                ];
+                if ($request->boolean('reiniciar')) {
+                    $cambios['periodo'] = null;
+                    $cambios['comentario'] = null;
+                    $cambios['fecha_corte'] = null;
+                }
+                $borrador->update($cambios);
 
                 return $borrador;
             });
@@ -702,22 +860,49 @@ class RopaInventarioController extends Controller
         ]);
     }
 
+    public function guardar(Request $request, int $id): JsonResponse
+    {
+        $datos = $this->validarCabeceraToma($request);
+
+        try {
+            $borrador = DB::transaction(function () use ($request, $id, $datos) {
+                $borrador = $this->bloquearBorrador($request, $id);
+                $this->exigirCierreValido($request, $borrador, $datos, false);
+
+                $lineas = $borrador->lineas()->where('estado', 1)->lockForUpdate()->get();
+                if ($lineas->isEmpty()) {
+                    throw new InvalidArgumentException('Agregue al menos una prenda.');
+                }
+
+                $idSede = isset($datos['id_sede']) ? (int) $datos['id_sede'] : null;
+                $borrador->update([
+                    'id_sucursal' => (int) $datos['id_sucursal'],
+                    'id_sede' => $idSede,
+                    'id_unidad_funcional' => (int) $datos['id_unidad'],
+                    'periodo' => $datos['periodo'],
+                    'comentario' => $datos['comentario'] ?? null,
+                ]);
+
+                return $borrador;
+            });
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            Log::error('Error guardando borrador de ropa: ' . $e->getMessage());
+
+            return response()->json(['success' => false, 'message' => 'No se pudo guardar el borrador.'], 500);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Borrador guardado. Confirme para cerrar la toma.',
+            'data' => $this->documentoJson($borrador->fresh()),
+        ]);
+    }
+
     public function cerrar(Request $request, int $id): JsonResponse
     {
-        $this->normalizarComentario($request);
-        $datos = $request->validate([
-            'id_sucursal' => 'required|integer',
-            'id_sede' => 'nullable|integer',
-            'id_unidad' => 'required|integer',
-            'periodo' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
-            'comentario' => 'nullable|string|max:255',
-        ], [
-            'id_sucursal.required' => 'Seleccione la sucursal.',
-            'id_unidad.required' => 'Seleccione la unidad funcional.',
-            'periodo.required' => 'Indique el periodo.',
-            'periodo.regex' => 'El periodo debe ser año y mes, por ejemplo 2026-11.',
-            'comentario.max' => 'El comentario admite hasta 255 caracteres.',
-        ]);
+        $datos = $this->validarCabeceraToma($request);
 
         try {
             $cerrado = DB::transaction(function () use ($request, $id, $datos) {
@@ -758,6 +943,7 @@ class RopaInventarioController extends Controller
                 }
 
                 $borrador->update([
+                    'estado' => RopaInventario::ESTADO_CONFIRMADO,
                     'id_sucursal' => (int) $datos['id_sucursal'],
                     'id_sede' => $idSede,
                     'id_unidad_funcional' => (int) $datos['id_unidad'],
@@ -770,25 +956,49 @@ class RopaInventarioController extends Controller
             });
         } catch (InvalidArgumentException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        } catch (UniqueConstraintViolationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Esa unidad ya tiene un inventario cerrado en ese periodo.',
+            ], 422);
         } catch (\Throwable $e) {
             Log::error('Error cerrando inventario de ropa: ' . $e->getMessage());
 
-            return response()->json(['success' => false, 'message' => 'No se pudo guardar el inventario.'], 500);
+            return response()->json(['success' => false, 'message' => 'No se pudo confirmar el inventario.'], 500);
         }
 
         $cerrado->load('borrador:id,consecutivo');
 
         return response()->json([
             'success' => true,
-            'message' => 'Inventario ' . $cerrado->borrador?->consecutivo . ' guardado.',
+            'message' => 'Inventario ' . $cerrado->borrador?->consecutivo . ' confirmado.',
             'data' => $this->documentoJson($cerrado),
         ]);
     }
 
-    private function exigirCierreValido(Request $request, RopaInventario $borrador, array $datos): void
+    private function validarCabeceraToma(Request $request): array
     {
-        if (RopaInventario::query()->where('id_borrador', $borrador->id)->lockForUpdate()->exists()) {
-            throw new InvalidArgumentException('Este inventario ya fue guardado.');
+        $this->normalizarComentario($request);
+
+        return $request->validate([
+            'id_sucursal' => 'required|integer',
+            'id_sede' => 'nullable|integer',
+            'id_unidad' => 'required|integer',
+            'periodo' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+            'comentario' => 'nullable|string|max:255',
+        ], [
+            'id_sucursal.required' => 'Seleccione la sucursal.',
+            'id_unidad.required' => 'Seleccione la unidad funcional.',
+            'periodo.required' => 'Indique el periodo.',
+            'periodo.regex' => 'El periodo debe ser año y mes, por ejemplo 2026-11.',
+            'comentario.max' => 'El comentario admite hasta 255 caracteres.',
+        ]);
+    }
+
+    private function exigirCierreValido(Request $request, RopaInventario $borrador, array $datos, bool $cerrar = true): void
+    {
+        if ($cerrar && RopaInventario::query()->where('id_borrador', $borrador->id)->lockForUpdate()->exists()) {
+            throw new InvalidArgumentException('Este inventario ya fue confirmado.');
         }
 
         $periodo = (string) $datos['periodo'];
@@ -811,7 +1021,7 @@ class RopaInventarioController extends Controller
         }
 
         $duplicado = RopaInventario::query()
-            ->where('estado', 1)
+            ->where('estado', RopaInventario::ESTADO_CERRADO)
             ->where('id_unidad_funcional', $unidad->id)
             ->where('periodo', $periodo)
             ->lockForUpdate()
@@ -846,8 +1056,11 @@ class RopaInventarioController extends Controller
     private function bloquearBorrador(Request $request, int $id): RopaInventario
     {
         $borrador = RopaInventario::query()->lockForUpdate()->find($id);
-        if (!$borrador || (int) $borrador->estado !== 2 || (int) $borrador->id_usuario !== (int) $this->usuario($request)->id) {
+        if (!$borrador || !$borrador->estaAbierto() || (int) $borrador->id_usuario !== (int) $this->usuario($request)->id) {
             throw new InvalidArgumentException('El inventario no está abierto para tomar.');
+        }
+        if (RopaInventario::query()->where('id_borrador', $borrador->id)->lockForUpdate()->exists()) {
+            throw new InvalidArgumentException('Este inventario ya fue confirmado.');
         }
 
         return $borrador;
@@ -861,11 +1074,12 @@ class RopaInventarioController extends Controller
         }
 
         $user = $this->usuario($request);
-        if ((int) $inventario->estado === 2) {
+        $estado = (int) $inventario->estado;
+        if ($estado === RopaInventario::ESTADO_BORRADOR || $estado === RopaInventario::ESTADO_CONFIRMADO) {
             return (int) $inventario->id_usuario === (int) $user->id ? $inventario : null;
         }
 
-        if ((int) $inventario->estado !== 1 || !$inventario->id_unidad_funcional) {
+        if ($estado !== RopaInventario::ESTADO_CERRADO || !$inventario->id_unidad_funcional) {
             return null;
         }
 
@@ -890,11 +1104,33 @@ class RopaInventarioController extends Controller
         return $this->unidadesVisibles($user)->where('config_unidades_funcionales.id', $id)->first();
     }
 
+    private function exigirSedeDeSucursal(User $user, int $idSucursal, ?int $idSede): void
+    {
+        $tieneSedes = $this->unidadesVisibles($user)
+            ->where('id_sucursal', $idSucursal)
+            ->whereNotNull('id_sede')
+            ->exists();
+
+        if ($tieneSedes && !$idSede) {
+            throw new InvalidArgumentException('Seleccione la sede.');
+        }
+
+        if (!$idSede) {
+            return;
+        }
+
+        $sede = Sede::query()->find($idSede);
+        if (!$sede || (int) $sede->id_Sucursal !== $idSucursal) {
+            throw new InvalidArgumentException('La sede no pertenece a la sucursal.');
+        }
+    }
+
     private function validarUbicacionPeriodo(Request $request): array
     {
         return $request->validate([
             'id_sucursal' => 'required|integer',
             'id_sede' => 'nullable|integer',
+            'id_unidad' => 'nullable|integer',
             'periodo' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
         ], [
             'id_sucursal.required' => 'Seleccione la sucursal.',
@@ -926,8 +1162,21 @@ class RopaInventarioController extends Controller
             'unidad_id' => (int) $movimiento->id_unidad_funcional,
             'unidad' => $nombre,
             'observacion' => $movimiento->observacion,
+            'usuario_id' => $movimiento->id_usuario !== null ? (int) $movimiento->id_usuario : null,
             'usuario' => $movimiento->usuario?->name,
         ];
+    }
+
+    private function exigirInventarioCerrado(int $idUnidad, string $periodo): void
+    {
+        $cerrado = RopaInventario::query()
+            ->where('estado', RopaInventario::ESTADO_CERRADO)
+            ->where('id_unidad_funcional', $idUnidad)
+            ->where('periodo', $periodo)
+            ->exists();
+        if (!$cerrado) {
+            throw new InvalidArgumentException('Esa unidad no tiene un inventario cerrado en ese periodo.');
+        }
     }
 
     private function unidadesVisibles(User $user): Builder
@@ -985,7 +1234,7 @@ class RopaInventarioController extends Controller
         ]);
 
         $cupo = $inventario->unidad?->cupoRopa;
-        $calcular = (int) $inventario->estado === 1;
+        $calcular = (int) $inventario->estado !== RopaInventario::ESTADO_BORRADOR;
 
         return [
             'id' => $inventario->id,

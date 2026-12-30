@@ -53,7 +53,6 @@ class CheckPermission
         return response()->json([
             'success' => false,
             'message' => 'No tienes permisos para realizar esta acción',
-            'required_permissions' => $permisos
         ], 403);
     }
 
@@ -93,6 +92,9 @@ class CheckPermission
                 continue;
             }
             foreach ($rol->perfiles as $perfil) {
+                if (!(bool) $perfil->estado) {
+                    continue;
+                }
                 // Usar el método del modelo para obtener códigos de permisos
                 $codigosPermisos = $perfil->obtenerCodigosPermisos();
                 $permisosUsuario = $permisosUsuario->merge($codigosPermisos);
