@@ -8,12 +8,15 @@ use Illuminate\Support\Facades\Schema;
 /**
  * Confirmar deja el borrador en estado 3, ya no editable.
  * Un solo inventario cerrado por unidad y periodo, también ante dos cierres a la vez.
+ *
+ * cierre_unico es una columna normal: MariaDB rechaza CONCAT sobre periodo CHAR
+ * en una columna GENERATED STORED (error 1901).
  */
 return new class extends Migration
 {
     public function up(): void
     {
-        if (!Schema::hasTable('inv_ropa_inventarios')) {
+        if (! Schema::hasTable('inv_ropa_inventarios')) {
             return;
         }
 
@@ -37,27 +40,19 @@ return new class extends Migration
             );
         }
 
-        if (!Schema::hasColumn('inv_ropa_inventarios', 'cierre_unico')) {
-            DB::statement("
-                ALTER TABLE inv_ropa_inventarios
-                ADD COLUMN cierre_unico VARCHAR(32)
-                GENERATED ALWAYS AS (
-                    CASE
-                        WHEN estado = 1
-                            AND id_unidad_funcional IS NOT NULL
-                            AND periodo IS NOT NULL
-                        THEN CONCAT(id_unidad_funcional, '-', periodo)
-                        ELSE NULL
-                    END
-                ) STORED
-            ");
+        if (! Schema::hasColumn('inv_ropa_inventarios', 'cierre_unico')) {
+            Schema::table('inv_ropa_inventarios', function (Blueprint $table) {
+                $table->string('cierre_unico', 32)->nullable()->after('periodo');
+            });
         }
+
+        $this->rellenarCierreUnico();
 
         $indices = collect(DB::select('SHOW INDEX FROM inv_ropa_inventarios'))
             ->pluck('Key_name')
             ->unique();
 
-        if (!$indices->contains('inv_ropa_inv_cierre_unico')) {
+        if (! $indices->contains('inv_ropa_inv_cierre_unico')) {
             Schema::table('inv_ropa_inventarios', function (Blueprint $table) {
                 $table->unique('cierre_unico', 'inv_ropa_inv_cierre_unico');
             });
@@ -66,7 +61,7 @@ return new class extends Migration
 
     public function down(): void
     {
-        if (!Schema::hasTable('inv_ropa_inventarios')) {
+        if (! Schema::hasTable('inv_ropa_inventarios')) {
             return;
         }
 
@@ -87,5 +82,24 @@ return new class extends Migration
         }
 
         DB::table('inv_ropa_inventarios')->where('estado', 3)->update(['estado' => 2]);
+    }
+
+    private function rellenarCierreUnico(): void
+    {
+        DB::table('inv_ropa_inventarios')
+            ->where('estado', 1)
+            ->whereNotNull('id_unidad_funcional')
+            ->whereNotNull('periodo')
+            ->update([
+                'cierre_unico' => DB::raw("CONCAT(id_unidad_funcional, '-', periodo)"),
+            ]);
+
+        DB::table('inv_ropa_inventarios')
+            ->where(function ($query) {
+                $query->where('estado', '!=', 1)
+                    ->orWhereNull('id_unidad_funcional')
+                    ->orWhereNull('periodo');
+            })
+            ->update(['cierre_unico' => null]);
     }
 };

@@ -35,6 +35,17 @@ class RopaInventario extends Model
         'id_borrador',
     ];
 
+    protected $hidden = [
+        'cierre_unico',
+    ];
+
+    protected static function booted(): void
+    {
+        static::saving(function (self $inventario) {
+            $inventario->cierre_unico = $inventario->claveCierreUnico();
+        });
+    }
+
     protected $casts = [
         'consecutivo' => 'integer',
         'estado' => 'integer',
@@ -80,6 +91,15 @@ class RopaInventario extends Model
     public function estaCerrado(): bool
     {
         return (int) $this->estado === self::ESTADO_CERRADO;
+    }
+
+    public function claveCierreUnico(): ?string
+    {
+        if (! $this->estaCerrado() || ! $this->id_unidad_funcional || ! $this->periodo) {
+            return null;
+        }
+
+        return $this->id_unidad_funcional . '-' . $this->periodo;
     }
 
     public function estaAbierto(): bool
